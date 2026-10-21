@@ -164,3 +164,56 @@ test("uses rotated image footprints when classifying features", () => {
 
   assert.deepEqual(plan.maps[0].wallIndexes, [0]);
 });
+
+test("exported scene JSON without _id keeps the original scene id", () => {
+  const original = buildFoundryScenePlan(
+    scene({
+      _id: "5iGePveSkd0OYUrb",
+      tiles: [tile("ground", 0, 0, 1000, 1000, "maps/ground.webp")],
+    }),
+  );
+  const exported = buildFoundryScenePlan(
+    scene({
+      _id: undefined,
+      _stats: {
+        compendiumSource:
+          "Compendium.some-module.some-pack.Scene.5iGePveSkd0OYUrb",
+        exportSource: { uuid: "Scene.worldCopyId00000" },
+      },
+      tiles: [tile("ground", 0, 0, 1000, 1000, "maps/ground.webp")],
+    }),
+  );
+  assert.equal(exported.sceneId, "5iGePveSkd0OYUrb");
+  assert.equal(exported.maps[0].id, original.maps[0].id);
+
+  const worldOnly = buildFoundryScenePlan(
+    scene({
+      _id: undefined,
+      _stats: { exportSource: { uuid: "Scene.worldCopyId00000" } },
+      tiles: [tile("ground", 0, 0, 1000, 1000, "maps/ground.webp")],
+    }),
+  );
+  assert.equal(worldOnly.sceneId, "worldCopyId00000");
+});
+
+test("interface text above a map is imported, not only used as its label", () => {
+  const titled = scene({
+    tiles: [
+      tile("left", 0, 0, 1000, 1000, "maps/left.webp"),
+      tile("right", 2000, 0, 1000, 1000, "maps/right.webp"),
+    ],
+    walls: [wall(100, 100, 900, 100), wall(2100, 100, 2900, 100)],
+    drawings: [
+      { x: 300, y: -150, shape: { type: "r", width: 400, height: 100 }, text: "West Wing", interface: true },
+      { x: 2300, y: -150, shape: { type: "r", width: 400, height: 100 }, text: "East Wing", interface: true },
+    ],
+  });
+  const plan = buildFoundryScenePlan(titled);
+  assert.deepEqual(plan.maps.map((map) => map.label), ["West Wing", "East Wing"]);
+  assert.deepEqual(plan.unassignedDrawingIndexes, []);
+
+  const west = selectFoundryLogicalMapFeatures(titled, plan.maps[0], "selected-map");
+  assert.deepEqual(west.drawings.map((drawing) => drawing.text), ["West Wing"]);
+  const full = selectFoundryLogicalMapFeatures(titled, plan.maps[0], "full-scene");
+  assert.equal(full.drawings.length, 2);
+});

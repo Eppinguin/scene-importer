@@ -78,6 +78,23 @@ const SMALL_LAYER_AREA_RATIO = 0.12;
 const finiteNumber = (value: unknown, fallback = 0): number =>
   typeof value === "number" && Number.isFinite(value) ? value : fallback;
 
+const uuidDocumentId = (uuid: unknown): string => {
+  if (typeof uuid !== "string") return "";
+  const match = uuid.trim().match(/(?:^|\.)Scene\.([^.]+)$/);
+  return match?.[1] ?? "";
+};
+
+// Foundry's "Export Data" drops the scene _id, but keeps where the scene came
+// from in _stats. Recover the original id so maps imported from a module ZIP
+// keep matching a scene JSON exported from a world.
+export const resolveFoundrySceneId = (scene: FoundryVTTData): string =>
+  scene._id?.trim() ||
+  uuidDocumentId(scene._stats?.compendiumSource) ||
+  uuidDocumentId(scene._stats?.exportSource?.uuid) ||
+  uuidDocumentId(scene._stats?.duplicateSource) ||
+  scene.name.trim() ||
+  "scene";
+
 const getGridSize = (scene: FoundryVTTData): number => {
   const value =
     typeof scene.grid === "object" ? scene.grid.size : Number(scene.grid);
@@ -436,7 +453,7 @@ const buildDraftMaps = (
   const drafts = groups.map((layers) => {
     const primaryLayer = choosePrimaryLayer(layers);
     const sortedLayerIds = layers.map((layer) => layer.id).sort().join("|");
-    const sceneId = scene._id?.trim() || scene.name.trim() || "scene";
+    const sceneId = resolveFoundrySceneId(scene);
     return {
       id: `${sceneId}::logical-map::${sortedLayerIds}`,
       footprint: primaryLayer.footprint,
@@ -513,6 +530,28 @@ const assignPointToMap = (
   return { mapIndex: selected.index, ambiguousMapIndexes: [] };
 };
 
+// Map titles usually sit just above a map's top edge, outside every footprint.
+const findTitledMapIndex = (
+  point: FoundryPoint,
+  maps: LogicalMapDraft[],
+  gridSize: number,
+): number | undefined => {
+  const matches = maps
+    .map((map, index) => {
+      const footprint = map.footprint;
+      const centerX = footprint.x + footprint.width / 2;
+      const horizontalDistance = Math.abs(point.x - centerX) / footprint.width;
+      const verticalDistance = Math.abs(point.y - footprint.y);
+      const isNear =
+        horizontalDistance <= 0.55 &&
+        verticalDistance <= Math.max(gridSize * 4, footprint.height * 0.2);
+      return { index, score: horizontalDistance + verticalDistance / footprint.height, isNear };
+    })
+    .filter((match) => match.isNear)
+    .sort((left, right) => left.score - right.score);
+  return matches[0]?.index;
+};
+
 const getInterfaceLabels = (
   scene: FoundryVTTData,
   maps: LogicalMapDraft[],
@@ -527,21 +566,9 @@ const getInterfaceLabels = (
     const text = typeof drawing.text === "string" ? drawing.text.trim() : "";
     const point = drawingPoint(drawing);
     if (!text || !point) continue;
-    const matches = maps
-      .map((map, index) => {
-        const footprint = map.footprint;
-        const centerX = footprint.x + footprint.width / 2;
-        const horizontalDistance = Math.abs(point.x - centerX) / footprint.width;
-        const verticalDistance = Math.abs(point.y - footprint.y);
-        const isNear =
-          horizontalDistance <= 0.55 &&
-          verticalDistance <= Math.max(gridSize * 4, footprint.height * 0.2);
-        return { index, score: horizontalDistance + verticalDistance / footprint.height, isNear };
-      })
-      .filter((match) => match.isNear)
-      .sort((left, right) => left.score - right.score);
-    if (matches.length === 0) continue;
-    const target = labels[matches[0].index];
+    const mapIndex = findTitledMapIndex(point, maps, gridSize);
+    if (mapIndex === undefined) continue;
+    const target = labels[mapIndex];
     if (!target.includes(text)) target.push(text);
   }
   return labels;
@@ -569,7 +596,7 @@ const buildMapLabels = (
 };
 
 export function buildFoundryScenePlan(scene: FoundryVTTData): FoundryScenePlan {
-  const sceneId = scene._id?.trim() || scene.name.trim() || "scene";
+  const sceneId = resolveFoundrySceneId(scene);
   const layers = buildVisualLayers(scene);
   if (layers.length === 0) {
     return {
@@ -641,13 +668,18 @@ export function buildFoundryScenePlan(scene: FoundryVTTData): FoundryScenePlan {
   });
 
   const drawings = Array.isArray(scene.drawings) ? scene.drawings : [];
+  const gridSize = getGridSize(scene);
   drawings.forEach((drawing, index) => {
-    if (!drawing || typeof drawing !== "object" || drawing.interface === true) {
-      return;
-    }
+    if (!drawing || typeof drawing !== "object") return;
     const point = drawingPoint(drawing);
     if (!point) return;
     const assignment = assignPointToMap(point, maps);
+    if (
+      assignment.mapIndex === undefined &&
+      assignment.ambiguousMapIndexes.length === 0
+    ) {
+      assignment.mapIndex = findTitledMapIndex(point, maps, gridSize);
+    }
     if (assignment.ambiguousMapIndexes.length > 0) {
       ambiguousDrawingIndexes.push(index);
       assignment.ambiguousMapIndexes.forEach((mapIndex) =>
@@ -699,14 +731,7 @@ export function selectFoundryLogicalMapFeatures(
   map: FoundryLogicalMap,
   scope: "selected-map" | "full-scene",
 ): FoundryVTTData {
-  if (scope === "full-scene") {
-    return {
-      ...scene,
-      drawings: (scene.drawings ?? []).filter(
-        (drawing) => typeof drawing !== "object" || drawing.interface !== true,
-      ),
-    };
-  }
+  if (scope === "full-scene") return scene;
   const walls = Array.isArray(scene.walls) ? scene.walls : [];
   const lights = Array.isArray(scene.lights) ? scene.lights : [];
   const drawings = Array.isArray(scene.drawings) ? scene.drawings : [];
@@ -720,7 +745,7 @@ export function selectFoundryLogicalMapFeatures(
     ),
     drawings: map.drawingIndexes.map((index) => drawings[index]).filter(
       (drawing): drawing is FoundryVTTDrawing =>
-        !!drawing && typeof drawing === "object" && drawing.interface !== true,
+        !!drawing && typeof drawing === "object",
     ),
   };
 }

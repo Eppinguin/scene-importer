@@ -10,6 +10,8 @@ import {
   addMapsToCurrentScene,
   addWallsToCurrentSceneWithLayout,
   addFoundryLogicalMapToExistingMap,
+  findFoundrySceneAnchorOnTable,
+  type FoundrySceneAnchorOnTable,
   createSceneWithMultipleMaps,
   MapSelectionPendingError,
   type MapWorkflowResult,
@@ -563,6 +565,19 @@ function App() {
       };
     });
   }, [contextAnchorMapName, contextFoundryPlan]);
+  // The image layer the selected OBR map was imported from. Tile ids survive
+  // Foundry exports, so this still matches when the scene JSON comes from a
+  // different source (world export vs. module ZIP) than the map did.
+  const contextAnchorLayerMatch = useMemo(() => {
+    if (!contextAnchorLayerId) return undefined;
+    for (const option of contextLogicalMapOptions) {
+      const layer = option.map.layers.find(
+        (candidate) => candidate.id === contextAnchorLayerId,
+      );
+      if (layer) return { logicalMapId: option.id, layer };
+    }
+    return undefined;
+  }, [contextAnchorLayerId, contextLogicalMapOptions]);
   const contextRecommendedLogicalMapId = useMemo(() => {
     if (contextLogicalMapOptions.length === 0) return "";
     if (
@@ -574,6 +589,7 @@ function App() {
     ) {
       return contextAnchorLogicalMapId;
     }
+    if (contextAnchorLayerMatch) return contextAnchorLayerMatch.logicalMapId;
     if (contextLogicalMapOptions.length === 1) {
       return contextLogicalMapOptions[0].id;
     }
@@ -586,6 +602,7 @@ function App() {
     );
     return bestMatches.length === 1 ? bestMatches[0].id : "";
   }, [
+    contextAnchorLayerMatch,
     contextAnchorLogicalMapId,
     contextAnchorSceneId,
     contextFoundryPlan,
@@ -611,6 +628,12 @@ function App() {
       );
       if (metadataLayer) return metadataLayer;
     }
+    if (
+      contextAnchorLayerMatch &&
+      contextAnchorLayerMatch.logicalMapId === resolvedContextLogicalMap.id
+    ) {
+      return contextAnchorLayerMatch.layer;
+    }
 
     const normalizedAnchorName = normalizeAnchorMatchName(contextAnchorMapName);
     if (normalizedAnchorName) {
@@ -624,6 +647,7 @@ function App() {
     return resolvedContextLogicalMap.primaryLayer;
   }, [
     contextAnchorLayerId,
+    contextAnchorLayerMatch,
     contextAnchorLogicalMapId,
     contextAnchorMapName,
     contextAnchorSceneId,
@@ -2792,6 +2816,17 @@ function App() {
       }
     }
 
+    // Outside the context menu, a Foundry scene whose maps are already on the
+    // table is lined up to them instead of being dropped at the scene origin.
+    const globalSceneData = isContextMenuMode
+      ? undefined
+      : selectedWallData ?? availableScenes[selectedSceneIndex]?.data;
+    const globalFoundrySceneData =
+      !hasMapWorkflowSources && isFoundryVTTData(globalSceneData)
+        ? globalSceneData
+        : null;
+    let globalFoundryAnchor: FoundrySceneAnchorOnTable | undefined;
+
     setIsLoading(true);
     try {
       if (
@@ -2883,6 +2918,35 @@ function App() {
             "SUCCESS",
           );
         }
+      } else if (
+        globalFoundrySceneData &&
+        (globalFoundryAnchor = await findFoundrySceneAnchorOnTable(
+          buildFoundryScenePlan(globalFoundrySceneData),
+        ))
+      ) {
+        const result = await addFoundryLogicalMapToExistingMap(
+          globalFoundrySceneData,
+          globalFoundryAnchor.logicalMap,
+          globalFoundryAnchor.anchorMapId,
+          {
+            scope: "full-scene",
+            includeWalls: includeWallsWithMaps,
+            includeDrawings: includeImportedDrawings,
+            lightOptions: buildLightImportOptions(),
+            anchorLayer: globalFoundryAnchor.layer,
+          },
+        );
+        const importedCount =
+          result.wallCount +
+          result.doorCount +
+          result.lightCount +
+          result.drawingItemCount;
+        await OBR.notification.show(
+          importedCount === 0
+            ? "No enabled scene features were found in this scene."
+            : `Imported ${importedCount} scene item(s), aligned to the maps already on the table.`,
+          importedCount === 0 ? "INFO" : "SUCCESS",
+        );
       } else if (selectedWallData) {
         await addItemsFromData(
           isFoundryVTTData(selectedWallData)

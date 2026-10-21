@@ -12,9 +12,12 @@ import { createWallItems, createDoorItems, createLightItems, createDrawingItems,
 import {
     selectFoundryLogicalMapFeatures,
     type FoundryLogicalMap,
+    type FoundryScenePlan,
+    type FoundryVisualLayer,
 } from "./foundryScenePlan";
 import {
     FOUNDRY_MAP_IDENTITY_KEY,
+    readFoundryMapIdentity,
     type FoundryMapIdentity,
 } from "./foundryMapMetadata";
 import {
@@ -3835,6 +3838,50 @@ function rotateFogPathsOntoImage(
     });
 }
 
+export type FoundrySceneAnchorOnTable = {
+    anchorMapId: string;
+    logicalMap: FoundryLogicalMap;
+    layer: FoundryVisualLayer;
+};
+
+// Finds a map already on the table that was imported from one of this scene's
+// image layers, so the whole scene can be lined up to it. Base map layers are
+// preferred over overlays because overlays are often moved after packaging.
+// Returns undefined when nothing matches or the scene is on the table twice.
+export async function findFoundrySceneAnchorOnTable(
+    plan: FoundryScenePlan
+): Promise<FoundrySceneAnchorOnTable | undefined> {
+    if (!await OBR.scene.isReady()) return undefined;
+    const layerLookup = new Map<string, { logicalMap: FoundryLogicalMap; layer: FoundryVisualLayer }>();
+    for (const logicalMap of plan.maps) {
+        for (const layer of logicalMap.layers) {
+            layerLookup.set(layer.id, { logicalMap, layer });
+        }
+    }
+    const itemIdsByLayerId = new Map<string, string[]>();
+    const mapItems = await OBR.scene.items.getItems((item) => item.layer === "MAP");
+    for (const item of mapItems) {
+        const identity = readFoundryMapIdentity(item.metadata?.[FOUNDRY_MAP_IDENTITY_KEY]);
+        if (!identity || !layerLookup.has(identity.layerId)) continue;
+        const itemIds = itemIdsByLayerId.get(identity.layerId) ?? [];
+        itemIds.push(item.id);
+        itemIdsByLayerId.set(identity.layerId, itemIds);
+    }
+    const candidateLayers = [
+        ...plan.maps.map((logicalMap) => logicalMap.primaryLayer),
+        ...plan.maps.flatMap((logicalMap) => logicalMap.layers),
+    ];
+    for (const layer of candidateLayers) {
+        const itemIds = itemIdsByLayerId.get(layer.id);
+        if (!itemIds) continue;
+        if (itemIds.length > 1) return undefined;
+        const match = layerLookup.get(layer.id);
+        if (!match) continue;
+        return { anchorMapId: itemIds[0], ...match };
+    }
+    return undefined;
+}
+
 export async function addFoundryLogicalMapToExistingMap(
     foundryData: FoundryVTTData,
     logicalMap: FoundryLogicalMap,
@@ -3848,13 +3895,39 @@ export async function addFoundryLogicalMapToExistingMap(
     if (!anchorId) {
         throw new Error("No selected OBR map was provided.");
     }
-    const anchorItems = await OBR.scene.items.getItems([anchorId]);
-    const anchorItem = anchorItems[0] as Item & {
+    type AnchorMapItem = Item & {
         image?: { width?: unknown; height?: unknown };
         grid?: { dpi?: unknown };
     };
-    if (!anchorItem || anchorItem.layer !== "MAP") {
+    const anchorItems = await OBR.scene.items.getItems([anchorId]);
+    const selectedAnchorItem = anchorItems[0] as AnchorMapItem | undefined;
+    if (!selectedAnchorItem || selectedAnchorItem.layer !== "MAP") {
         throw new Error("The selected OBR map is no longer available.");
+    }
+    const requestedAnchorLayer =
+        options.anchorLayer && logicalMap.layers.some((layer) => layer.id === options.anchorLayer?.id)
+            ? options.anchorLayer
+            : logicalMap.primaryLayer;
+    // Overlay tiles are often moved around in Foundry after the module was
+    // packaged, while the base map stays put. When the base map layer is on the
+    // table too, anchor to it so a moved overlay cannot shift the walls.
+    let anchorItem = selectedAnchorItem;
+    let anchorLayer = requestedAnchorLayer;
+    if (anchorLayer.id !== logicalMap.primaryLayer.id) {
+        const selectedIdentity = readFoundryMapIdentity(
+            selectedAnchorItem.metadata?.[FOUNDRY_MAP_IDENTITY_KEY]
+        );
+        const primaryLayerItems = await OBR.scene.items.getItems((item) => {
+            if (item.layer !== "MAP") return false;
+            const identity = readFoundryMapIdentity(item.metadata?.[FOUNDRY_MAP_IDENTITY_KEY]);
+            return !!identity
+                && identity.layerId === logicalMap.primaryLayer.id
+                && (!selectedIdentity || identity.sceneId === selectedIdentity.sceneId);
+        });
+        if (primaryLayerItems.length === 1) {
+            anchorItem = primaryLayerItems[0] as AnchorMapItem;
+            anchorLayer = logicalMap.primaryLayer;
+        }
     }
     const imageWidth = Number(anchorItem.image?.width);
     const imageHeight = Number(anchorItem.image?.height);
@@ -3873,10 +3946,6 @@ export async function addFoundryLogicalMapToExistingMap(
         logicalMap,
         scope
     );
-    const anchorLayer =
-        options.anchorLayer && logicalMap.layers.some((layer) => layer.id === options.anchorLayer?.id)
-            ? options.anchorLayer
-            : logicalMap.primaryLayer;
     const processedData = convertFoundryToVTTData(selectedData, {
         origin: {
             x: anchorLayer.footprint.x,

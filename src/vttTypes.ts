@@ -196,6 +196,11 @@ export interface FoundryVTTData {
     walls?: FoundryVTTWall[];
     lights?: FoundryVTTLight[];
     drawings?: Array<FoundryVTTDrawing | string>;
+    _stats?: {
+        compendiumSource?: string | null;
+        duplicateSource?: string | null;
+        exportSource?: { uuid?: string | null } | null;
+    };
 }
 
 export interface UniversalVTT extends VTTMapData {
