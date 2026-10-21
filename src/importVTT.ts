@@ -32,11 +32,20 @@ type VTTData = VTTMapData;
 import JSZip from 'jszip';
 import {
     computeLayoutPositions,
+    groupIndexesByKey,
     layoutMapGroups,
     snapToNearestGrid,
     snapUpToGrid,
     type MapLayoutMode,
 } from './mapLayout';
+import {
+    buildMapSelectionReview,
+    reassignFeatureCarriers,
+    selectionNeedsReview,
+    type MapSelectionDecision,
+    type MapSelectionReview,
+    type PreparedSelectionEntry,
+} from './mapSelection';
 
 const DEFAULT_NEW_SCENE_GRID_DPI = 150;
 const DYNAMIC_FOG_LIGHT_KEY = "rodeo.owlbear.dynamic-fog/light";
@@ -430,6 +439,7 @@ export type CompressionMode = 'none' | 'standard' | 'high';
 export type VideoCodecPreference = 'auto' | 'av1' | 'h265' | 'vp9' | 'h264';
 type TranscodeCodecPreference = Exclude<VideoCodecPreference, 'auto'>;
 export type { MapLayoutMode };
+export type { MapSelectionDecision, MapSelectionReview };
 export type MapPlacementMode = 'RIGHT' | 'BELOW' | 'ORIGIN';
 
 export interface FogImportOptions {
@@ -526,6 +536,11 @@ export interface MultiMapImportOptions {
     onFileProgress?: (progress: MapFileProgress) => void;
     selectionToken?: string;
     forceSelectionPrompt?: boolean;
+    /**
+     * Called when the maps picked in Owlbear's picker don't match the upload
+     * (some left out, or other images picked). Without it, picks are used as-is.
+     */
+    onSelectionReview?: (review: MapSelectionReview) => Promise<MapSelectionDecision>;
 }
 
 export interface MapFileProgress {
@@ -544,6 +559,8 @@ export interface MapWorkflowResult {
 }
 
 interface PreparedMapImportSource {
+    /** Pixels per grid square of the source scene; converts Foundry positions. */
+    placementDpi?: number;
     displayName: string;
     uploadName: string;
     selectionKey: string;
@@ -564,10 +581,15 @@ interface ResolvedMapImportSource {
     image: ImageContent;
     grid: ImageGrid;
     position: Vector2;
+    /** Unrotated top-left of the map; walls and drawings are measured from here. */
+    featureOrigin: Vector2;
     rotation: number;
     scale: Vector2;
     zIndex?: number;
     foundryMapIdentity?: FoundryMapIdentity;
+    /** Maps sharing a key came from the same source scene (e.g. one Foundry scene). */
+    groupKey?: string;
+    sourceSceneName?: string;
 }
 
 interface SelectedImageCandidate {
@@ -2143,6 +2165,12 @@ function clampPositiveNumber(value: number | undefined, fallback: number): numbe
     return value;
 }
 
+function getSourceGroupKey(source: PreparedMapImportSource): string | undefined {
+    return source.foundryMapIdentity?.sceneId
+        ?? source.sourceKey?.split('::')[0]
+        ?? source.sourceSceneName;
+}
+
 async function waitForPickerOpenTransition(): Promise<void> {
     if (typeof window === 'undefined') {
         return;
@@ -2300,6 +2328,7 @@ async function prepareMapSources(
                 assetSelectionKey: processedAsset.assetSelectionKey,
                 file: processedAsset.file,
                 dpi: processedAsset.dpi,
+                placementDpi: sourceDpi,
                 wallData: source.wallData,
                 sourceKey: source.sourceKey,
                 sourceSceneName: source.sourceSceneName,
@@ -2401,76 +2430,156 @@ async function prepareMapSources(
         }
     }
 
-    const selectedWithMetadata: Array<{
-        selectedImage: SelectedImageCandidate;
-        sourceMeta?: PreparedMapImportSource;
-        metadataMatched: boolean;
-    }> = [];
-    const unmatchedSelectionDebug: Array<{
-        selectedName: string;
-        selectedDescription: string;
-        normalizedSelectedName: string;
-    }> = [];
-    const emittedSelectionKeys = new Set<string>();
-    for (const selectedImage of selectedCandidates) {
-        const matchedByAssetKey = selectedImage.description
-            ? preparedByAssetSelectionKey.get(selectedImage.description) ?? []
-            : [];
-        const matchedByUploadName = preparedByUploadName.get(selectedImage.name) ?? [];
-        const normalizedSelectedName = normalizeNameForMatching(selectedImage.name);
-        const matchedByNormalizedName = normalizedSelectedName
-            ? preparedByNormalizedUploadName.get(normalizedSelectedName) ?? []
-            : [];
-        const looseNormalizedSelectedName = normalizeNameForLooseMatching(selectedImage.name);
-        const matchedByLooseNormalizedName = looseNormalizedSelectedName
-            ? preparedByLooseNormalizedUploadName.get(looseNormalizedSelectedName) ?? []
-            : [];
-        const unmatchedAssetMatches = matchedByAssetKey.filter(
-            (sourceMeta) => !emittedSelectionKeys.has(sourceMeta.selectionKey)
-        );
-        const unmatchedUploadNameMatches = matchedByUploadName.filter(
-            (sourceMeta) => !emittedSelectionKeys.has(sourceMeta.selectionKey)
-        );
-        const unmatchedNormalizedMatches = matchedByNormalizedName.filter(
-            (sourceMeta) => !emittedSelectionKeys.has(sourceMeta.selectionKey)
-        );
-        const unmatchedLooseNormalizedMatches = matchedByLooseNormalizedName.filter(
-            (sourceMeta) => !emittedSelectionKeys.has(sourceMeta.selectionKey)
-        );
-        let matches: PreparedMapImportSource[] = [];
-        if (unmatchedAssetMatches.length > 0) {
-            matches = unmatchedAssetMatches;
-        } else if (unmatchedUploadNameMatches.length === 1) {
-            matches = unmatchedUploadNameMatches;
-        } else if (unmatchedNormalizedMatches.length === 1) {
-            matches = unmatchedNormalizedMatches;
-        } else if (unmatchedLooseNormalizedMatches.length === 1) {
-            matches = unmatchedLooseNormalizedMatches;
+    const matchSelection = (candidates: SelectedImageCandidate[]) => {
+        const selectedWithMetadata: Array<{
+            selectedImage: SelectedImageCandidate;
+            sourceMeta?: PreparedMapImportSource;
+            metadataMatched: boolean;
+        }> = [];
+        const unmatchedSelectionDebug: Array<{
+            selectedName: string;
+            selectedDescription: string;
+            normalizedSelectedName: string;
+        }> = [];
+        const emittedSelectionKeys = new Set<string>();
+        for (const selectedImage of candidates) {
+            const matchedByAssetKey = selectedImage.description
+                ? preparedByAssetSelectionKey.get(selectedImage.description) ?? []
+                : [];
+            const matchedByUploadName = preparedByUploadName.get(selectedImage.name) ?? [];
+            const normalizedSelectedName = normalizeNameForMatching(selectedImage.name);
+            const matchedByNormalizedName = normalizedSelectedName
+                ? preparedByNormalizedUploadName.get(normalizedSelectedName) ?? []
+                : [];
+            const looseNormalizedSelectedName = normalizeNameForLooseMatching(selectedImage.name);
+            const matchedByLooseNormalizedName = looseNormalizedSelectedName
+                ? preparedByLooseNormalizedUploadName.get(looseNormalizedSelectedName) ?? []
+                : [];
+            const unmatchedAssetMatches = matchedByAssetKey.filter(
+                (sourceMeta) => !emittedSelectionKeys.has(sourceMeta.selectionKey)
+            );
+            const unmatchedUploadNameMatches = matchedByUploadName.filter(
+                (sourceMeta) => !emittedSelectionKeys.has(sourceMeta.selectionKey)
+            );
+            const unmatchedNormalizedMatches = matchedByNormalizedName.filter(
+                (sourceMeta) => !emittedSelectionKeys.has(sourceMeta.selectionKey)
+            );
+            const unmatchedLooseNormalizedMatches = matchedByLooseNormalizedName.filter(
+                (sourceMeta) => !emittedSelectionKeys.has(sourceMeta.selectionKey)
+            );
+            let matches: PreparedMapImportSource[] = [];
+            if (unmatchedAssetMatches.length > 0) {
+                matches = unmatchedAssetMatches;
+            } else if (unmatchedUploadNameMatches.length === 1) {
+                matches = unmatchedUploadNameMatches;
+            } else if (unmatchedNormalizedMatches.length === 1) {
+                matches = unmatchedNormalizedMatches;
+            } else if (unmatchedLooseNormalizedMatches.length === 1) {
+                matches = unmatchedLooseNormalizedMatches;
+            }
+            if (matches.length === 0) {
+                selectedWithMetadata.push({
+                    selectedImage,
+                    metadataMatched: false,
+                });
+                unmatchedSelectionDebug.push({
+                    selectedName: selectedImage.name,
+                    selectedDescription: selectedImage.description ?? '',
+                    normalizedSelectedName,
+                });
+                continue;
+            }
+            for (const sourceMeta of matches) {
+                if (emittedSelectionKeys.has(sourceMeta.selectionKey)) continue;
+                emittedSelectionKeys.add(sourceMeta.selectionKey);
+                selectedWithMetadata.push({
+                    selectedImage,
+                    sourceMeta,
+                    metadataMatched: true,
+                });
+            }
         }
-        if (matches.length === 0) {
-            selectedWithMetadata.push({
-                selectedImage,
-                metadataMatched: false,
-            });
-            unmatchedSelectionDebug.push({
-                selectedName: selectedImage.name,
-                selectedDescription: selectedImage.description ?? '',
-                normalizedSelectedName,
-            });
-            continue;
+        return selectedWithMetadata;
+    };
+
+    const preparedIndexBySelectionKey = new Map(
+        prepared.map((entry, index) => [entry.selectionKey, index] as const)
+    );
+    const reviewEntries: PreparedSelectionEntry[] = prepared.map((entry) => ({
+        assetSelectionKey: entry.assetSelectionKey,
+        displayName: entry.displayName,
+        sceneName: entry.sourceSceneName,
+        groupKey: getSourceGroupKey(entry),
+        carriesFeatures: !!entry.wallData,
+    }));
+    const getMatchedPreparedIndexes = (entries: ReturnType<typeof matchSelection>) =>
+        new Set(
+            entries
+                .filter((entry) => entry.sourceMeta)
+                .map((entry) => preparedIndexBySelectionKey.get(entry.sourceMeta!.selectionKey))
+                .filter((index): index is number => index !== undefined)
+        );
+
+    let selectedWithMetadata = matchSelection(selectedCandidates);
+    let includeExtra = true;
+    while (options.onSelectionReview) {
+        const review = buildMapSelectionReview(
+            reviewEntries,
+            getMatchedPreparedIndexes(selectedWithMetadata),
+            selectedWithMetadata
+                .filter((entry) => !entry.metadataMatched)
+                .map((entry) => entry.selectedImage.name)
+        );
+        if (!selectionNeedsReview(review)) break;
+
+        const decision = await options.onSelectionReview(review);
+        if (decision.action === 'cancel') {
+            restorePendingMapSelection(prefix, prepared);
+            throw new MapSelectionPendingError(prefix);
         }
-        for (const sourceMeta of matches) {
-            if (emittedSelectionKeys.has(sourceMeta.selectionKey)) continue;
-            emittedSelectionKeys.add(sourceMeta.selectionKey);
-            selectedWithMetadata.push({
-                selectedImage,
-                sourceMeta,
-                metadataMatched: true,
-            });
+        if (decision.action === 'continue') {
+            includeExtra = decision.includeExtra;
+            break;
         }
+
+        onStage?.('Select uploaded maps');
+        const morePicked = await OBR.assets.downloadImages(true, undefined, 'MAP');
+        const previousCandidates: SelectedImageCandidate[] = selectedCandidates;
+        const knownImageUrls = new Set<string>(previousCandidates.map((entry) => entry.image.url));
+        selectedCandidates = [
+            ...previousCandidates,
+            ...morePicked
+                .filter((entry) => !knownImageUrls.has(entry.image.url))
+                .map((entry) => ({
+                    name: entry.name,
+                    image: entry.image,
+                    grid: entry.grid,
+                    description: entry.description,
+                })),
+        ];
+        rememberCompletedMapSelection(prefix, prepared, selectedCandidates);
+        selectedWithMetadata = matchSelection(selectedCandidates);
     }
 
+    // Foundry order, not click order; other picked images (if kept) go last.
+    const preparedOrder = (entry: (typeof selectedWithMetadata)[number]) =>
+        entry.sourceMeta
+            ? preparedIndexBySelectionKey.get(entry.sourceMeta.selectionKey) ?? prepared.length
+            : prepared.length;
+    selectedWithMetadata = selectedWithMetadata
+        .filter((entry) => includeExtra || entry.metadataMatched)
+        .map((entry, pickIndex) => ({ entry, pickIndex }))
+        .sort((left, right) =>
+            preparedOrder(left.entry) - preparedOrder(right.entry) || left.pickIndex - right.pickIndex
+        )
+        .map(({ entry }) => entry);
 
+    // A scene whose wall-carrying map was left out hands its walls to another
+    // of its picked maps instead of losing them.
+    const featureCarrierByPreparedIndex = reassignFeatureCarriers(
+        reviewEntries,
+        getMatchedPreparedIndexes(selectedWithMetadata)
+    );
 
     console.info('[Scene Importer][Map Match] final', {
         preparedCount: prepared.length,
@@ -2509,8 +2618,31 @@ async function prepareMapSources(
         const baseWidth = (selectedImage.image.width * targetDpi) / sourceDpi;
         const baseHeight = (selectedImage.image.height * targetDpi) / sourceDpi;
 
+        // Foundry positions are in scene pixels, so convert them with the scene's
+        // grid size, not the image's (which changes when compression resizes it).
+        const targetDpiRatio = targetDpi / clampPositiveNumber(sourceMeta?.placementDpi, sourceDpi);
+        let featureOffset: Vector2 = { x: 0, y: 0 };
+        let featureWallData = sourceMeta?.wallData;
+        const preparedIndex = sourceMeta
+            ? preparedIndexBySelectionKey.get(sourceMeta.selectionKey)
+            : undefined;
+        const carrierIndex = preparedIndex !== undefined
+            ? featureCarrierByPreparedIndex.get(preparedIndex)
+            : undefined;
+        const carrier = carrierIndex !== undefined ? prepared[carrierIndex] : undefined;
+        if (
+            carrier?.wallData
+            && Number.isFinite(carrier.mapPlacement?.x) && Number.isFinite(carrier.mapPlacement?.y)
+            && Number.isFinite(mapPlacement?.x) && Number.isFinite(mapPlacement?.y)
+        ) {
+            featureWallData = carrier.wallData;
+            featureOffset = {
+                x: ((carrier.mapPlacement!.x as number) - (mapPlacement!.x as number)) * targetDpiRatio * scale,
+                y: ((carrier.mapPlacement!.y as number) - (mapPlacement!.y as number)) * targetDpiRatio * scale,
+            };
+        }
+
         if (mapPlacement) {
-            const targetDpiRatio = targetDpi / sourceDpi;
             if (
                 typeof mapPlacement.x === 'number' && Number.isFinite(mapPlacement.x)
                 && typeof mapPlacement.y === 'number' && Number.isFinite(mapPlacement.y)
@@ -2571,13 +2703,13 @@ async function prepareMapSources(
 
         const displayWidth = baseWidth * Math.abs(resolvedScale.x) * scale;
         const displayHeight = baseHeight * Math.abs(resolvedScale.y) * scale;
-        const groupKey = sourceMeta?.foundryMapIdentity?.sceneId
-            ?? sourceMeta?.sourceKey?.split('::')[0]
-            ?? sourceMeta?.sourceSceneName;
+        const groupKey = sourceMeta ? getSourceGroupKey(sourceMeta) : undefined;
 
         return {
             placement,
             groupKey,
+            featureOffset,
+            featureWallData,
             displayWidth,
             displayHeight,
             resolvedScale,
@@ -2606,8 +2738,15 @@ async function prepareMapSources(
             resolvedScale,
             resolvedRotation,
             resolvedZIndex,
+            groupKey,
+            featureOffset,
+            featureWallData,
         } = resolved[index];
         let position = positions[index];
+        const featureOrigin = {
+            x: position.x + featureOffset.x,
+            y: position.y + featureOffset.y,
+        };
 
         if (
             Number.isFinite(resolvedRotation)
@@ -2622,14 +2761,17 @@ async function prepareMapSources(
         return {
             displayName: selectedImage.name || sourceMeta?.displayName || `Map ${index + 1}`,
             metadataMatched,
-            wallData: sourceMeta?.wallData,
+            wallData: featureWallData,
             image: selectedImage.image,
             grid: selectedImage.grid,
             position,
+            featureOrigin,
             rotation: resolvedRotation,
             scale: resolvedScale,
             zIndex: resolvedZIndex,
             foundryMapIdentity: sourceMeta?.foundryMapIdentity,
+            groupKey,
+            sourceSceneName: sourceMeta?.sourceSceneName,
         };
     });
 }
@@ -2682,6 +2824,10 @@ export async function addMapsToCurrentScene(
             x: entry.position.x + placementOffset.x,
             y: entry.position.y + placementOffset.y,
         },
+        featureOrigin: {
+            x: entry.featureOrigin.x + placementOffset.x,
+            y: entry.featureOrigin.y + placementOffset.y,
+        },
     }));
 
     const mapItems: Item[] = positionedPrepared.map((entry) => {
@@ -2728,25 +2874,21 @@ export async function addMapsToCurrentScene(
         // Scene features use scene coordinates; a tile's own scale must not stretch them.
         const sourceScale = { x: scale, y: scale };
         if (includeDrawings && entry.wallData.drawings && entry.wallData.drawings.length > 0) {
-            const drawings = applyMapRotationToImportedItems(
-                await createDrawingItems(entry.wallData, entry.position, sourceScale, targetDpi),
-                entry.position,
-                entry.rotation
-            );
+            const drawings = await createDrawingItems(entry.wallData, entry.featureOrigin, sourceScale, targetDpi);
             if (drawings.length > 0) {
                 importedItems.push(...drawings);
                 addedFeaturesForMap = true;
             }
         }
         if (includeWalls) {
-            const walls = await createWallItems(entry.wallData, entry.position, sourceScale, targetDpi);
+            const walls = await createWallItems(entry.wallData, entry.featureOrigin, sourceScale, targetDpi);
             if (walls.length > 0) {
                 importedItems.push(...walls);
                 addedFeaturesForMap = true;
                 addedFogFeatures = true;
             }
             if (entry.wallData.portals && entry.wallData.portals.length > 0) {
-                const doors = await createDoorItems(entry.wallData, entry.position, sourceScale, targetDpi);
+                const doors = await createDoorItems(entry.wallData, entry.featureOrigin, sourceScale, targetDpi);
                 if (doors.length > 0) {
                     importedItems.push(...doors);
                     addedFeaturesForMap = true;
@@ -2755,7 +2897,7 @@ export async function addMapsToCurrentScene(
             }
         }
         if (includeLights && entry.wallData.lights && entry.wallData.lights.length > 0) {
-            const lights = await createLightItems(entry.wallData, entry.position, sourceScale, targetDpi, options.lightOptions);
+            const lights = await createLightItems(entry.wallData, entry.featureOrigin, sourceScale, targetDpi, options.lightOptions);
             if (lights.length > 0) {
                 importedItems.push(...lights);
                 addedFeaturesForMap = true;
@@ -3160,21 +3302,16 @@ export async function addWallsToCurrentSceneWithLayout(
     };
 }
 
-export async function createSceneWithMultipleMaps(
-    sources: MapImportSource[],
-    options: MultiMapImportOptions = {}
-): Promise<MapWorkflowResult> {
-    if (!sources.length) {
-        throw new Error('Please select at least one map to create a scene.');
-    }
-
-    const targetDpi = DEFAULT_NEW_SCENE_GRID_DPI;
+async function buildSceneItemsFromPreparedMaps(
+    prepared: ResolvedMapImportSource[],
+    targetDpi: number,
+    options: MultiMapImportOptions
+): Promise<{ sceneItems: Item[]; addedFogFeatures: boolean; wallsAppliedToMapCount: number }> {
     const scale = clampPositiveNumber(options.scale, 1);
     const includeWalls = options.includeWalls ?? true;
     const includeDrawings = options.includeDrawings ?? true;
     const includeLights = options.lightOptions?.includeLights ?? true;
     const lockMaps = options.lockMaps ?? true;
-    const prepared = await prepareMapSources(sources, targetDpi, options);
 
     const sceneItems: Item[] = prepared.map((entry) => {
         let builder = buildImage(entry.image, entry.grid)
@@ -3205,25 +3342,21 @@ export async function createSceneWithMultipleMaps(
             // Scene features use scene coordinates; a tile's own scale must not stretch them.
             const sourceScale = { x: scale, y: scale };
             if (includeDrawings && entry.wallData.drawings && entry.wallData.drawings.length > 0) {
-                const drawings = applyMapRotationToImportedItems(
-                    await createDrawingItems(entry.wallData, entry.position, sourceScale, targetDpi),
-                    entry.position,
-                    entry.rotation
-                );
+                const drawings = await createDrawingItems(entry.wallData, entry.featureOrigin, sourceScale, targetDpi);
                 if (drawings.length > 0) {
                     addedFeaturesForMap = true;
                     sceneItems.push(...drawings);
                 }
             }
             if (includeWalls) {
-                const walls = await createWallItems(entry.wallData, entry.position, sourceScale, targetDpi);
+                const walls = await createWallItems(entry.wallData, entry.featureOrigin, sourceScale, targetDpi);
                 if (walls.length > 0) {
                     addedFeaturesForMap = true;
                     addedFogFeatures = true;
                     sceneItems.push(...walls);
                 }
                 if (entry.wallData.portals && entry.wallData.portals.length > 0) {
-                    const doors = await createDoorItems(entry.wallData, entry.position, sourceScale, targetDpi);
+                    const doors = await createDoorItems(entry.wallData, entry.featureOrigin, sourceScale, targetDpi);
                     if (doors.length > 0) {
                         addedFeaturesForMap = true;
                         addedFogFeatures = true;
@@ -3232,7 +3365,7 @@ export async function createSceneWithMultipleMaps(
                 }
             }
             if (includeLights && entry.wallData.lights && entry.wallData.lights.length > 0) {
-                const lights = await createLightItems(entry.wallData, entry.position, sourceScale, targetDpi, options.lightOptions);
+                const lights = await createLightItems(entry.wallData, entry.featureOrigin, sourceScale, targetDpi, options.lightOptions);
                 if (lights.length > 0) {
                     addedFeaturesForMap = true;
                     addedFogFeatures = true;
@@ -3244,6 +3377,22 @@ export async function createSceneWithMultipleMaps(
             }
         }
     }
+
+    return { sceneItems, addedFogFeatures, wallsAppliedToMapCount };
+}
+
+export async function createSceneWithMultipleMaps(
+    sources: MapImportSource[],
+    options: MultiMapImportOptions = {}
+): Promise<MapWorkflowResult> {
+    if (!sources.length) {
+        throw new Error('Please select at least one map to create a scene.');
+    }
+
+    const targetDpi = DEFAULT_NEW_SCENE_GRID_DPI;
+    const prepared = await prepareMapSources(sources, targetDpi, options);
+    const { sceneItems, addedFogFeatures, wallsAppliedToMapCount } =
+        await buildSceneItemsFromPreparedMaps(prepared, targetDpi, options);
 
     const sceneBuilder = buildSceneUpload()
         .name(options.sceneName?.trim() || 'Multi Map Scene')
@@ -3260,6 +3409,57 @@ export async function createSceneWithMultipleMaps(
 
     options.onStage?.('Uploading scene');
     await OBR.assets.uploadScenes([sceneUpload]);
+    options.onProgress?.(100);
+
+    return {
+        importedMapCount: prepared.length,
+        wallsAppliedToMapCount,
+        unmatchedSelectionNames: prepared
+            .filter((entry) => !entry.metadataMatched)
+            .map((entry) => entry.displayName),
+    };
+}
+
+/**
+ * Creates one Owlbear scene per source scene (e.g. per Foundry scene) from
+ * maps that go through Owlbear's map picker, so scenes made of several
+ * images keep all their layers. All scenes are uploaded in one call.
+ */
+export async function createScenesPerSourceScene(
+    sources: MapImportSource[],
+    options: MultiMapImportOptions = {}
+): Promise<MapWorkflowResult> {
+    if (!sources.length) {
+        throw new Error('Please select at least one map to create scenes.');
+    }
+
+    const targetDpi = DEFAULT_NEW_SCENE_GRID_DPI;
+    // STACK puts every scene's block at the origin; each scene keeps its own layout.
+    const prepared = await prepareMapSources(sources, targetDpi, { ...options, layout: 'STACK' });
+    const groupIndexes = groupIndexesByKey(prepared.map((entry) => entry.groupKey));
+
+    const scenes: SceneUpload[] = [];
+    let wallsAppliedToMapCount = 0;
+    for (const indexes of groupIndexes) {
+        const groupEntries = indexes.map((index) => prepared[index]);
+        const built = await buildSceneItemsFromPreparedMaps(groupEntries, targetDpi, options);
+        wallsAppliedToMapCount += built.wallsAppliedToMapCount;
+
+        const firstEntry = groupEntries[0];
+        const sceneBuilder = buildSceneUpload()
+            .name(firstEntry.sourceSceneName?.trim() || firstEntry.displayName || 'Scene')
+            .gridType('SQUARE')
+            .items(built.sceneItems)
+            .fogFilled(built.addedFogFeatures);
+        const gridScale = groupEntries.find((entry) => entry.wallData?.gridScale)?.wallData?.gridScale;
+        if (gridScale) {
+            sceneBuilder.gridScale(gridScale);
+        }
+        scenes.push(sceneBuilder.build());
+    }
+
+    options.onStage?.('Uploading scenes');
+    await OBR.assets.uploadScenes(scenes);
     options.onProgress?.(100);
 
     return {
@@ -3517,7 +3717,87 @@ export async function uploadFoundryScene(
     onStage?: (stage: string) => void,
     fogImportOptions: FogImportOptions = {}
 ): Promise<void> {
-    const vttMapDataSource = convertFoundryToVTTData(foundryData);
+    const sceneToUpload = await buildFoundrySceneUpload(
+        foundryData,
+        imageBlob,
+        name,
+        compressionMode,
+        onProgress,
+        videoOptions,
+        onStage,
+        fogImportOptions
+    );
+    await OBR.assets.uploadScenes([sceneToUpload]);
+}
+
+type SceneUpload = ReturnType<ReturnType<typeof buildSceneUpload>['build']>;
+
+export interface FoundrySceneBatchEntry {
+    foundryData: FoundryVTTData;
+    imageBlob: Blob;
+    name: string;
+}
+
+/**
+ * Creates one Owlbear scene per Foundry scene with a single upload, so the
+ * GM goes through Owlbear's upload dialog once instead of once per scene.
+ * Every scene must have exactly one map image, which becomes its base map.
+ */
+export async function uploadFoundryScenes(
+    entries: FoundrySceneBatchEntry[],
+    compressionMode: CompressionMode = 'standard',
+    options: {
+        onProgress?: (progress: number) => void;
+        onStage?: (stage: string) => void;
+        onFileProgress?: (progress: MapFileProgress) => void;
+        videoOptions?: VideoCompressionOptions;
+        fogImportOptions?: FogImportOptions;
+    } = {}
+): Promise<void> {
+    const scenes: SceneUpload[] = [];
+    for (const [index, entry] of entries.entries()) {
+        if (options.videoOptions?.abortSignal?.aborted) {
+            throw new VideoCompressionError('VIDEO_COMPRESSION_ABORTED', 'Compression aborted.');
+        }
+        options.onFileProgress?.({
+            fileName: entry.name,
+            currentFile: index + 1,
+            totalFiles: entries.length,
+            completedFiles: index,
+            remainingFiles: entries.length - index - 1,
+            phase: 'preparing',
+        });
+        scenes.push(await buildFoundrySceneUpload(
+            entry.foundryData,
+            entry.imageBlob,
+            entry.name,
+            compressionMode,
+            options.onProgress,
+            options.videoOptions,
+            options.onStage,
+            options.fogImportOptions
+        ));
+    }
+    options.onStage?.('Uploading scenes');
+    await OBR.assets.uploadScenes(scenes);
+}
+
+async function buildFoundrySceneUpload(
+    foundryData: FoundryVTTData,
+    imageBlob: Blob,
+    name: string,
+    compressionMode: CompressionMode = 'standard',
+    onProgress?: (progress: number) => void,
+    videoOptions?: VideoCompressionOptions,
+    onStage?: (stage: string) => void,
+    fogImportOptions: FogImportOptions = {}
+): Promise<SceneUpload> {
+    // The base map is placed unrotated, so express walls in the background's
+    // own frame; otherwise a rotated Foundry background leaves them misaligned.
+    const backgroundRotation = Number(foundryData.background?.rotation);
+    const vttMapDataSource = convertFoundryToVTTData(foundryData, {
+        sourceRotation: Number.isFinite(backgroundRotation) ? backgroundRotation : 0,
+    });
 
     const optimizationOptions: OptimizationOptions = {
         compressionMode,
@@ -3599,8 +3879,7 @@ export async function uploadFoundryScene(
         sceneBuilder = sceneBuilder.items(allItems).fogFilled(hasFogFeatures);
     }
 
-    const sceneToUpload = sceneBuilder.build();
-    await OBR.assets.uploadScenes([sceneToUpload]);
+    return sceneBuilder.build();
 }
 
 export async function uploadMediaSceneWithWallData(

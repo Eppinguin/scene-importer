@@ -10,7 +10,14 @@ All notable changes to Scene Importer are documented here.
 - **Drawings and text.** Foundry drawings (rectangles, ellipses, polygons, freehand lines, and text) import as Owlbear Rodeo drawings. Turn them on or off with the new "Drawings & text" option.
 - **Multi-map scenes.** Scenes that hold several maps side by side (for example one scene per floor or rotation) are split into separate maps. When you right-click a map and choose "Import Walls", the importer picks the matching Foundry map automatically, or asks you once if it can't tell. You can also choose "Import Entire Scene" to bring in every map's walls, doors, lights and drawings at once.
 - **Folders and search.** The scene list for Foundry module ZIPs is grouped by the module's folders and can be searched.
-- **Layout options for multiple maps.** New "Layout", "Map Placement", "Minimum Spacing" and "Lock placed maps" settings control where maps go when you import several at once.
+- **Layout options for multiple maps.** New "Layout", "When adding to the current scene", "Minimum Spacing" and "Lock placed maps" settings control where maps go when you import several at once.
+- **One scene per Foundry scene.** When you select several Foundry scenes, choose "One combined scene" (all maps side by side, as before) or "One scene each" to create a separate scene for every Foundry scene in one go.
+- **See what a file contains.** After choosing a file, "What to import" shows what's in it, for example "Map · 42 walls · 4 lights". Click an item to leave it out. These options used to be under advanced settings.
+- **Pair an image with its `.uvtt` or `.dd2vtt` file.** Select both together (for example `cave.png` and `cave.uvtt`) to import them as one map with walls. This already worked with Foundry `.json` files.
+- **A second chance in the map picker.** If you leave maps out when Owlbear Rodeo asks you to pick the uploaded maps, the importer asks whether to pick the missing ones or continue without them, instead of quietly leaving them out. Images you picked that weren't part of the import are skipped unless you choose to add them.
+- **Your Owlbear plan is remembered** for next time.
+- **"Select all"** for Foundry scenes on desktop.
+- **Keyboard support for the scene list.** Move through scenes with Tab and select them with Enter or Space. Selected scenes show a checkmark.
 
 ### Fixed
 
@@ -18,8 +25,18 @@ All notable changes to Scene Importer are documented here.
 - **Overlay tiles moved in Foundry no longer shift walls.** Features are lined up against the scene's base map image rather than an overlay tile that may have moved since the module was packaged.
 - **Text above a map is no longer dropped.** Map titles and other text drawn just outside a map's edge (Foundry interface drawings) are now imported along with the map instead of being skipped.
 - **Rotated maps and tiles** are placed correctly. They were previously offset because Owlbear Rodeo rotates around a different point than Foundry.
-- **Settings no longer spill out of the importer window.** The window now scrolls, and the import buttons stay visible at the bottom when it is opened from the right-click menu.
+- **Settings no longer spill out of the importer window.** The window now scrolls, and the import buttons stay visible at the bottom.
+- **Walls line up on Foundry scenes with a rotated background.**
+- **Combined scenes keep the Foundry order** of their maps, instead of the order you clicked them in the map picker.
+- **Cancel now stops loading a module ZIP.**
+- **Adding walls while a scene is still loading** now shows a message instead of doing nothing.
+- Messages no longer mention a "Continue Map Selection" button that doesn't exist.
+- The Fledgling plan is spelled correctly.
 
 ### Changed
 
-- Updated dependencies and switched linting to oxlint.
+- **Simpler start.** The importer opens with a single "Choose a file" button. The import buttons appear once a file is loaded.
+- **Buttons say what they will do**, for example "Create Scene with 3 Maps" or "Add Walls to Current Scene". The name for a combined scene is now entered right above them.
+- **"Compression Mode" is now "Your Owlbear plan"**, with options such as "Nestling or Fledgling · fit to 25 MB". Maps are only compressed as much as your plan requires.
+- **Clearer progress.** The importer shows what it's doing and explains Owlbear Rodeo's storage and map-picker windows before they open. "Re-select / Re-upload / Clear" are now "Pick again / Upload again / Forget".
+- **Large Foundry modules open faster.**

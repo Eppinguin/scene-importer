@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { layoutMapGroups } from "../src/mapLayout.ts";
+import { groupIndexesByKey, layoutMapGroups } from "../src/mapLayout.ts";
 
 const GRID = 150;
 
@@ -68,4 +68,24 @@ test("maps without placement are laid out individually", () => {
     { x: 0, y: 0 },
     { x: 1050, y: 0 },
   ]);
+});
+
+test("STACK keeps every scene at the origin with its own layer offsets", () => {
+  const entries = [
+    { groupKey: "scene-a", width: 3000, height: 2000, placement: { x: 750, y: 600 } },
+    { groupKey: "scene-a", width: 600, height: 600, placement: { x: 1350, y: 900 } },
+    { groupKey: "scene-b", width: 1500, height: 1500, placement: { x: 300, y: 300 } },
+  ];
+  const positions = layoutMapGroups(entries, "STACK", GRID, GRID, true);
+
+  assert.deepEqual(positions[0], { x: 0, y: 0 });
+  assert.deepEqual(positions[1], { x: 600, y: 300 });
+  assert.deepEqual(positions[2], { x: 0, y: 0 });
+});
+
+test("groupIndexesByKey splits maps into one group per source scene", () => {
+  assert.deepEqual(
+    groupIndexesByKey(["scene-a", "scene-b", "scene-a", undefined, "scene-b"]),
+    [[0, 2], [1, 4], [3]],
+  );
 });

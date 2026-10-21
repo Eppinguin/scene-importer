@@ -1,10 +1,10 @@
 import JSZip from "jszip";
-import { isFoundryVTTData } from "./vttGuards";
+import { isFoundryVTTData } from "./vttGuards.ts";
 import {
   extractFoldersFromLevelDB,
   extractScenesFromAdventureLevelDB,
   extractScenesFromLevelDB,
-} from "./leveldb";
+} from "./leveldb.ts";
 import type { FoundryVTTData } from "./vttTypes";
 
 export type FoundrySceneData = FoundryVTTData & {

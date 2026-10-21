@@ -180,3 +180,27 @@ export function layoutMapGroups(
   });
   return positions;
 }
+
+/**
+ * Splits entries into groups that share a key, in first-seen order.
+ * Entries without a key each form their own group.
+ */
+export function groupIndexesByKey(keys: (string | undefined)[]): number[][] {
+  const groups: number[][] = [];
+  const groupByKey = new Map<string, number[]>();
+  keys.forEach((key, index) => {
+    if (key === undefined) {
+      groups.push([index]);
+      return;
+    }
+    const existing = groupByKey.get(key);
+    if (existing) {
+      existing.push(index);
+      return;
+    }
+    const group = [index];
+    groupByKey.set(key, group);
+    groups.push(group);
+  });
+  return groups;
+}

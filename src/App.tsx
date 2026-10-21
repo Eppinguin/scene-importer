@@ -6,6 +6,7 @@ import {
   addItemsFromVTT,
   addItemsFromData,
   uploadFoundryScene,
+  uploadFoundryScenes,
   extractImageFromZip,
   addMapsToCurrentScene,
   addWallsToCurrentSceneWithLayout,
@@ -13,8 +14,11 @@ import {
   findFoundrySceneAnchorOnTable,
   type FoundrySceneAnchorOnTable,
   createSceneWithMultipleMaps,
+  createScenesPerSourceScene,
   MapSelectionPendingError,
   type MapWorkflowResult,
+  type MapSelectionDecision,
+  type MapSelectionReview,
   type MapFileProgress,
   buildMapImportSourceFromVTTFile,
   convertFoundryToVTTData,
@@ -48,6 +52,8 @@ import MenuItem from "@mui/material/MenuItem";
 import Select from "@mui/material/Select";
 import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
+import ToggleButton from "@mui/material/ToggleButton";
+import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Typography from "@mui/material/Typography";
 import {
   extractScenesFromFoundryZip,
@@ -123,6 +129,7 @@ const showMapWorkflowMismatchWarning = async (
     includeDrawings: boolean;
     includeLights: boolean;
   },
+  reason: "not-in-import" | "no-feature-data" = "not-in-import",
 ) => {
   const enabledFeatureLabels: string[] = [];
   if (options.includeWalls) enabledFeatureLabels.push("walls/doors");
@@ -140,11 +147,13 @@ const showMapWorkflowMismatchWarning = async (
       : enabledFeatureLabels.length === 2
         ? `${enabledFeatureLabels[0]} or ${enabledFeatureLabels[1]}`
         : `${enabledFeatureLabels.slice(0, -1).join(", ")}, or ${enabledFeatureLabels[enabledFeatureLabels.length - 1]}`;
-  const skippedVerb = enabledFeatureLabels.length === 1 ? "was" : "were";
+  const mapCountLabel = unmatchedCount === 1 ? "1 map" : `${unmatchedCount} maps`;
 
   await OBR.notification.show(
-    `${unmatchedCount} selected map(s) did not match uploaded metadata, so ${skippedFeatureSummary} ${skippedVerb} skipped for those maps. ${preview}${moreSuffix}`,
-    "WARNING",
+    reason === "not-in-import"
+      ? `${mapCountLabel} added without ${skippedFeatureSummary} because ${unmatchedCount === 1 ? "it isn't" : "they aren't"} part of this import: ${preview}${moreSuffix}`
+      : `No ${skippedFeatureSummary} found for ${mapCountLabel}: ${preview}${moreSuffix}`,
+    "INFO",
   );
 };
 
@@ -357,6 +366,11 @@ const storeCompressionMode = (mode: CompressionMode) => {
 const pluralize = (count: number, singular: string, plural = `${singular}s`) =>
   `${count} ${count === 1 ? singular : plural}`;
 
+const listNames = (names: string[], limit = 3): string =>
+  names.length <= limit
+    ? names.join(", ")
+    : `${names.slice(0, limit).join(", ")} and ${names.length - limit} more`;
+
 const describeMapPickerStage = (stage: string | null): string | null => {
   if (stage === "Choose map storage location") {
     return "Owlbear asks where to store the maps. After that, its map picker opens: select the maps that were just uploaded.";
@@ -492,7 +506,6 @@ function App() {
     queryParams.get("anchorLogicalMapId")?.trim() || "";
   const contextAnchorLayerId = queryParams.get("anchorLayerId")?.trim() || "";
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [, setSelectedWallDataFile] = useState<File | null>(null);
   const [selectedWallData, setSelectedWallData] =
     useState<CompanionWallData | null>(null);
   const [selectedRawFiles, setSelectedRawFiles] = useState<File[]>([]);
@@ -558,7 +571,6 @@ function App() {
     null,
   );
 
-  const [, setIsFoundryFormat] = useState(false);
   const [hasImage, setHasImage] = useState(false);
   const [selectedFileHasWallsOrDoors, setSelectedFileHasWallsOrDoors] =
     useState(false);
@@ -569,6 +581,14 @@ function App() {
   const [zipSourceName, setZipSourceName] = useState<string | null>(null);
   const [busyLabel, setBusyLabel] = useState<string | null>(null);
   const [multiSceneNameEdited, setMultiSceneNameEdited] = useState(false);
+  const [multiSceneMode, setMultiSceneMode] = useState<"combine" | "separate">(
+    "combine",
+  );
+  const [selectionReview, setSelectionReview] = useState<{
+    review: MapSelectionReview;
+    resolve: (decision: MapSelectionDecision) => void;
+  } | null>(null);
+  const [includeExtraPicks, setIncludeExtraPicks] = useState(false);
   const [compressionMode, setCompressionMode] = useState<CompressionMode>(
     readStoredCompressionMode,
   );
@@ -594,6 +614,7 @@ function App() {
   const [isGM, setIsGM] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const fileLoadTokenRef = useRef(0);
+  const selectionReviewCancelledRef = useRef(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const compressionAbortRef = useRef<AbortController | null>(null);
   const heightRafRef = useRef<number | null>(null);
@@ -1073,13 +1094,28 @@ function App() {
   })();
   const nothingEnabledToImport =
     hasLoadedSource && !wantsMapImport && !wantsFogFeatureImport;
+  const offersSceneSplit =
+    !isContextMenuMode &&
+    availableScenes.length > 0 &&
+    selectedScenes.length > 1 &&
+    includeMapImages;
+  const createsSeparateScenes =
+    offersSceneSplit && multiSceneMode === "separate";
+  // A scene upload can embed only one image. Scenes made of several images
+  // need their maps uploaded and picked in Owlbear's map picker first.
+  const separateScenesNeedMapPicker =
+    createsSeparateScenes &&
+    selectedScenes.some((scene) => getSceneMapSources(scene.data).length > 1);
   const usesEditableSceneName =
     shouldUseMultiMapSceneCreation &&
+    !createsSeparateScenes &&
     !(availableScenes.length > 0 && selectedScenes.length === 1);
   const createSceneButtonLabel =
     pendingMapSelection?.action === "multi-scene"
       ? "Continue Creating Scene"
-      : usesEditableSceneName
+      : createsSeparateScenes
+        ? `Create ${selectedScenes.length} Scenes`
+        : usesEditableSceneName
         ? `Create Scene with ${pluralize(loadedMapCount, "Map")}`
         : "Create New Scene";
   const importToCurrentButtonLabel =
@@ -1588,39 +1624,55 @@ function App() {
 
       if (sceneList.length > 0) {
         // Pre-fetch thumbnails as object URLs
-        for (const [sceneOffset, s] of sceneList.entries()) {
-          if (isStale()) return;
-          setBusyLabel(
-            `Loading scene previews (${sceneOffset + 1}/${sceneList.length})…`,
-          );
-          // V11+ stores thumbnails in assets/scenes/<id>-thumb.webp
-          const sceneId = s.data._id || "";
-          const v11ThumbPath = sceneId
-            ? `assets/scenes/${sceneId}-thumb.webp`
-            : null;
-          const mapPaths = getSceneMapImagePaths(s.data);
+        // Extract previews a few at a time; one-by-one is slow on big modules.
+        const PREVIEW_CONCURRENCY = 4;
+        let nextSceneOffset = 0;
+        let loadedPreviewCount = 0;
+        setBusyLabel(`Loading scene previews (0/${sceneList.length})…`);
+        const loadNextPreview = async (): Promise<void> => {
+          while (nextSceneOffset < sceneList.length && !isStale()) {
+            const s = sceneList[nextSceneOffset++];
+            // V11+ stores thumbnails in assets/scenes/<id>-thumb.webp
+            const sceneId = s.data._id || "";
+            const v11ThumbPath = sceneId
+              ? `assets/scenes/${sceneId}-thumb.webp`
+              : null;
+            const mapPaths = getSceneMapImagePaths(s.data);
 
-          const possiblePaths = [
-            v11ThumbPath,
-            s.data.thumb,
-            ...mapPaths,
-          ].filter(Boolean) as string[];
-          for (const imgPath of possiblePaths) {
-            try {
-              const blob = await extractImageFromZip(zip, imgPath);
-              s.thumbUrl = URL.createObjectURL(blob);
-              s.isVideo = blob.type.startsWith("video/");
-              break; // Success, stop trying fallbacks
-            } catch {
-              // Silently try the next fallback path
+            const possiblePaths = [
+              v11ThumbPath,
+              s.data.thumb,
+              ...mapPaths,
+            ].filter(Boolean) as string[];
+            for (const imgPath of possiblePaths) {
+              try {
+                const blob = await extractImageFromZip(zip, imgPath);
+                s.thumbUrl = URL.createObjectURL(blob);
+                s.isVideo = blob.type.startsWith("video/");
+                break; // Success, stop trying fallbacks
+              } catch {
+                // Silently try the next fallback path
+              }
+            }
+            if (!s.thumbUrl) {
+              console.warn(
+                `Failed to extract any thumbnail or image for scene ${s.name}`,
+              );
+            }
+            loadedPreviewCount++;
+            if (!isStale()) {
+              setBusyLabel(
+                `Loading scene previews (${loadedPreviewCount}/${sceneList.length})…`,
+              );
             }
           }
-          if (!s.thumbUrl) {
-            console.warn(
-              `Failed to extract any thumbnail or image for scene ${s.name}`,
-            );
-          }
-        }
+        };
+        await Promise.all(
+          Array.from(
+            { length: Math.min(PREVIEW_CONCURRENCY, sceneList.length) },
+            loadNextPreview,
+          ),
+        );
 
         if (isStale()) {
           sceneList.forEach((scene) => {
@@ -1637,12 +1689,10 @@ function App() {
         setSceneSearchQuery("");
         setExpandedFolderIds({});
         setSelectedFile(null);
-        setSelectedWallDataFile(null);
         setSelectedWallData(null);
         setSelectedRawFiles([]);
         setSelectedPairedImports([]);
         resetMapWorkflowState();
-        setIsFoundryFormat(true);
         setSelectedFileHasWallsOrDoors(false);
         setSelectedFileHasDrawings(false);
         setSelectedFileHasLights(false);
@@ -1660,7 +1710,6 @@ function App() {
         setAvailableScenes([]);
         setAvailableSceneFolders([]);
         setSelectedSceneIndices([]);
-        setSelectedWallDataFile(null);
         setSelectedWallData(null);
         setSelectedPairedImports([]);
         resetMapWorkflowState();
@@ -1680,7 +1729,6 @@ function App() {
       setAvailableScenes([]);
       setAvailableSceneFolders([]);
       setSelectedSceneIndices([]);
-      setSelectedWallDataFile(null);
       setSelectedWallData(null);
       setSelectedPairedImports([]);
       resetMapWorkflowState();
@@ -1800,7 +1848,6 @@ function App() {
         ((fileData as { drawings?: unknown[] }).drawings?.length ?? 0) > 0
       : Array.isArray((fileData as Partial<VTTMapData>).drawings) &&
         ((fileData as Partial<VTTMapData>).drawings?.length ?? 0) > 0;
-    setIsFoundryFormat(foundryFormat);
     setHasImage(imageExists);
     setSelectedFileHasWallsOrDoors(fileHasWallsOrDoors);
     setSelectedFileHasDrawings(fileHasDrawings);
@@ -1813,7 +1860,6 @@ function App() {
         : new File([originalBlob], originalName, { type: originalBlob.type });
 
     setSelectedFile(fileObj);
-    setSelectedWallDataFile(null);
     setSelectedWallData(
       foundryFormat ? (fileData as FoundryVTTData) : null,
     );
@@ -1994,11 +2040,9 @@ function App() {
 
   const processMediaFile = (file: File) => {
     setSelectedFile(file);
-    setSelectedWallDataFile(null);
     setSelectedWallData(null);
     setSelectedRawFiles([]);
     setSelectedPairedImports([]);
-    setIsFoundryFormat(false);
     setHasImage(true);
     setSelectedFileHasWallsOrDoors(false);
     setSelectedFileHasDrawings(false);
@@ -2176,12 +2220,10 @@ function App() {
           setSelectedPairedImports(pairedImports);
           setSelectedRawFiles([]);
           setSelectedFile(null);
-          setSelectedWallDataFile(null);
           setSelectedWallData(null);
           setAvailableScenes([]);
           setSelectedSceneIndices([]);
           setZipObject(null);
-          setIsFoundryFormat(false);
           setHasImage(true);
           setSelectedFileHasWallsOrDoors(false);
           setSelectedFileHasDrawings(false);
@@ -2214,12 +2256,10 @@ function App() {
       setSelectedRawFiles(files);
       setSelectedPairedImports([]);
       setSelectedFile(null);
-      setSelectedWallDataFile(null);
       setSelectedWallData(null);
       setAvailableScenes([]);
       setSelectedSceneIndices([]);
       setZipObject(null);
-      setIsFoundryFormat(false);
       setHasImage(true);
       setSelectedFileHasWallsOrDoors(false);
       setSelectedFileHasDrawings(false);
@@ -2229,7 +2269,6 @@ function App() {
 
     const file = files[0];
     if (file) {
-      setSelectedWallDataFile(null);
       setSelectedWallData(null);
       setSelectedRawFiles([]);
       const fileName = file.name.toLowerCase();
@@ -2291,10 +2330,8 @@ function App() {
             fileInputRef.current.value = "";
           }
           setSelectedFile(null);
-          setSelectedWallDataFile(null);
           setSelectedWallData(null);
           setSelectedPairedImports([]);
-          setIsFoundryFormat(false);
           setHasImage(false);
           setSelectedFileHasWallsOrDoors(false);
           setSelectedFileHasDrawings(false);
@@ -2309,10 +2346,8 @@ function App() {
           fileInputRef.current.value = "";
         }
         setSelectedFile(null);
-        setSelectedWallDataFile(null);
         setSelectedWallData(null);
         setSelectedPairedImports([]);
-        setIsFoundryFormat(false);
         setHasImage(false);
         setSelectedFileHasWallsOrDoors(false);
         setSelectedFileHasDrawings(false);
@@ -2558,6 +2593,20 @@ function App() {
     setLastMapWorkflowAction(null);
   };
 
+  // Pauses the import until the GM decides what to do about maps that were
+  // left out of (or added to) the selection in Owlbear's map picker.
+  const requestSelectionReview = (review: MapSelectionReview) =>
+    new Promise<MapSelectionDecision>((resolve) => {
+      setIncludeExtraPicks(false);
+      setSelectionReview({ review, resolve });
+    });
+
+  const answerSelectionReview = (decision: MapSelectionDecision) => {
+    selectionReviewCancelledRef.current = decision.action === "cancel";
+    selectionReview?.resolve(decision);
+    setSelectionReview(null);
+  };
+
   const handleAddMapsToCurrentScene = async (
     runOptions: MapWorkflowRunOptions = {},
   ) => {
@@ -2612,6 +2661,7 @@ function App() {
         compressionMode,
         selectionToken: activeSelectionToken,
         forceSelectionPrompt: !!runOptions.forceSelectionPrompt,
+        onSelectionReview: requestSelectionReview,
         videoOptions: buildVideoCompressionOptions(abortController.signal),
         onProgress: setUploadProgress,
         onStage: setCompressionStage,
@@ -2637,9 +2687,12 @@ function App() {
         setPendingMapSelection({ token: error.token, action: "add-current" });
         setLastMapWorkflowAction("add-current");
         await OBR.notification.show(
-          "No maps were picked. Press Continue to reopen the picker. Your maps are already uploaded.",
+          selectionReviewCancelledRef.current
+            ? "Import canceled. Your maps are already uploaded; press Continue to pick them again."
+            : "No maps were picked. Press Continue to reopen the picker. Your maps are already uploaded.",
           "INFO",
         );
+        selectionReviewCancelledRef.current = false;
         return;
       }
       console.error("Error adding maps to scene:", error);
@@ -2695,7 +2748,10 @@ function App() {
             ? mapSelectionToken
             : computedSelectionToken;
 
-      const result = await createSceneWithMultipleMaps(sources, {
+      const createScenes = createsSeparateScenes
+        ? createScenesPerSourceScene
+        : createSceneWithMultipleMaps;
+      const result = await createScenes(sources, {
         layout: layoutMode,
         spacing: getLayoutSpacing(),
         snapToGrid,
@@ -2711,6 +2767,7 @@ function App() {
             : multiSceneName,
         selectionToken: activeSelectionToken,
         forceSelectionPrompt: !!runOptions.forceSelectionPrompt,
+        onSelectionReview: requestSelectionReview,
         videoOptions: buildVideoCompressionOptions(abortController.signal),
         onProgress: setUploadProgress,
         onStage: setCompressionStage,
@@ -2726,7 +2783,10 @@ function App() {
       setMapSelectionToken(activeSelectionToken);
       setPendingMapSelection(null);
       setLastMapWorkflowAction("multi-scene");
-      await OBR.notification.show("Multi-map scene created.", "SUCCESS");
+      await OBR.notification.show(
+        createsSeparateScenes ? "Scenes created." : "Multi-map scene created.",
+        "SUCCESS",
+      );
       await OBR.modal.close("com.eppinguin.scene-importer/modal");
     } catch (error) {
       if (error instanceof MapSelectionPendingError) {
@@ -2734,9 +2794,12 @@ function App() {
         setPendingMapSelection({ token: error.token, action: "multi-scene" });
         setLastMapWorkflowAction("multi-scene");
         await OBR.notification.show(
-          "No maps were picked. Press Continue to reopen the picker. Your maps are already uploaded.",
+          selectionReviewCancelledRef.current
+            ? "Import canceled. Your maps are already uploaded; press Continue to pick them again."
+            : "No maps were picked. Press Continue to reopen the picker. Your maps are already uploaded.",
           "INFO",
         );
+        selectionReviewCancelledRef.current = false;
         return;
       }
       console.error("Error creating multi-map scene:", error);
@@ -2788,7 +2851,10 @@ function App() {
   };
 
   const handleCreateSceneDestination = () => {
-    if (shouldUseMultiMapSceneCreation) {
+    if (
+      shouldUseMultiMapSceneCreation &&
+      (!createsSeparateScenes || separateScenesNeedMapPicker)
+    ) {
       runMapWorkflowByAction("multi-scene");
       return;
     }
@@ -2847,6 +2913,29 @@ function App() {
           (stage) => setCompressionStage(stage),
           fogImportOptions,
         );
+      } else if (createsSeparateScenes) {
+        const batchEntries = [];
+        for (const sceneInfo of selectedScenes) {
+          if (!isFoundryVTTData(sceneInfo.data)) continue;
+          const [mapSource] = await buildArchiveSceneMapImportSources([
+            sceneInfo,
+          ]);
+          if (!mapSource) {
+            throw new Error(`No map image found for "${sceneInfo.name}".`);
+          }
+          batchEntries.push({
+            foundryData: sceneInfo.data,
+            imageBlob: mapSource.mediaBlob,
+            name: sceneInfo.name || "Foundry Scene",
+          });
+        }
+        await uploadFoundryScenes(batchEntries, compressionMode, {
+          onProgress: setUploadProgress,
+          onStage: setCompressionStage,
+          onFileProgress: setMapFileProgress,
+          videoOptions: videoCompressionOptions,
+          fogImportOptions,
+        });
       } else if (availableScenes.length > 0 && zipObject) {
         const selectedScene = availableScenes[selectedSceneIndex];
         const scene = selectedScene?.data;
@@ -3174,7 +3263,7 @@ function App() {
           includeWalls: includeWallsWithMaps && hasWallImportSources,
           includeDrawings: includeImportedDrawings && hasDrawingImportSources,
           includeLights: includeImportedLights && hasLightImportSources,
-        });
+        }, "no-feature-data");
 
         if (result.wallsAppliedToMapCount === 0) {
           await OBR.notification.show(
@@ -4074,6 +4163,31 @@ function App() {
                   </>
                 )}
 
+                {offersSceneSplit && (
+                  <FormControl>
+                    <ToggleButtonGroup
+                      exclusive
+                      fullWidth
+                      size="small"
+                      value={createsSeparateScenes ? "separate" : "combine"}
+                      onChange={(_, next) => {
+                        if (next) setMultiSceneMode(next);
+                      }}
+                      aria-label="How to create scenes"
+                      disabled={isLoading}>
+                      <ToggleButton value="combine">One combined scene</ToggleButton>
+                      <ToggleButton value="separate">One scene each</ToggleButton>
+                    </ToggleButtonGroup>
+                    <FormHelperText sx={{ mx: 0.5 }}>
+                      {!createsSeparateScenes
+                        ? "Puts every selected map side by side in one scene."
+                        : separateScenesNeedMapPicker
+                          ? `Creates ${selectedScenes.length} scenes, each named after its Foundry scene. Some are made of several images, so Owlbear will ask you to pick the uploaded maps.`
+                          : `Creates ${selectedScenes.length} scenes in one upload, each named after its Foundry scene.`}
+                    </FormHelperText>
+                  </FormControl>
+                )}
+
                 {usesEditableSceneName && (
                   <TextField
                     label="New scene name"
@@ -4516,7 +4630,79 @@ function App() {
             </Box>
           )}
 
-          {uploadProgress !== null && (
+          {selectionReview && (
+            <Box className="options notice-card" role="alertdialog" aria-labelledby="selection-review-title">
+              <Typography variant="subtitle2" sx={{ mb: 0.5 }} id="selection-review-title">
+                {selectionReview.review.missing.length > 0
+                  ? `${pluralize(selectionReview.review.missing.length, "map")} ${selectionReview.review.missing.length === 1 ? "wasn't" : "weren't"} picked`
+                  : `${pluralize(selectionReview.review.extra.length, "picked image")} ${selectionReview.review.extra.length === 1 ? "isn't" : "aren't"} part of this import`}
+              </Typography>
+              {selectionReview.review.missing.length > 0 && (
+                <Typography variant="body2" className="notice-text" sx={{ mb: 0.75 }}>
+                  {listNames(selectionReview.review.missing.map((entry) => entry.name))}.{" "}
+                  {selectionReview.review.scenesLeftOut.length > 0
+                    ? `Without them, ${listNames(selectionReview.review.scenesLeftOut)} won't be imported.`
+                    : "Their walls and lights are kept either way."}
+                </Typography>
+              )}
+              {selectionReview.review.extra.length > 0 && (
+                <>
+                  <Typography variant="body2" className="notice-text" sx={{ mb: 0.25 }}>
+                    {selectionReview.review.missing.length > 0
+                      ? "Also picked, but not part of this import: "
+                      : ""}
+                    {listNames(selectionReview.review.extra.map((entry) => entry.name))}.
+                  </Typography>
+                  <FormControlLabel
+                    sx={{ mb: 0.5 }}
+                    control={
+                      <Checkbox
+                        size="small"
+                        checked={includeExtraPicks}
+                        onChange={(event) => setIncludeExtraPicks(event.target.checked)}
+                      />
+                    }
+                    label={
+                      selectionReview.review.extra.length === 1
+                        ? "Add it anyway, without walls"
+                        : "Add them anyway, without walls"
+                    }
+                  />
+                </>
+              )}
+              <Stack spacing={1}>
+                {selectionReview.review.missing.length > 0 && (
+                  <Button
+                    variant="contained"
+                    onClick={() => answerSelectionReview({ action: "pick-missing" })}>
+                    Pick Missing Maps
+                  </Button>
+                )}
+                <Button
+                  variant={selectionReview.review.missing.length > 0 ? "outlined" : "contained"}
+                  onClick={() =>
+                    answerSelectionReview({
+                      action: "continue",
+                      includeExtra: includeExtraPicks,
+                    })
+                  }>
+                  {selectionReview.review.missing.length > 0
+                    ? "Continue Without Them"
+                    : "Continue"}
+                </Button>
+                <Button
+                  variant="text"
+                  color="inherit"
+                  size="small"
+                  sx={{ alignSelf: "flex-start" }}
+                  onClick={() => answerSelectionReview({ action: "cancel" })}>
+                  Cancel
+                </Button>
+              </Stack>
+            </Box>
+          )}
+
+          {uploadProgress !== null && !selectionReview && (
             <Box className="compression-progress" role="status">
               {mapFileProgress && mapFileProgress.totalFiles > 1 && (
                 <Typography
