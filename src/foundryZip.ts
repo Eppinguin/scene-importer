@@ -163,6 +163,17 @@ export const getFoundrySceneMapSources = (
     shiftY && shiftY !== 0
       ? shiftY
       : toFiniteOrUndefined(background?.offsetY);
+  // Tiles and walls use full scene coordinates, which include Foundry's
+  // padding around the background. Place the background in the same frame.
+  const gridSize =
+    typeof scene.grid === "object"
+      ? toFiniteOrUndefined(scene.grid?.size) || 100
+      : toFiniteOrUndefined(Number(scene.grid)) || 100;
+  const padding = toFiniteOrUndefined(scene.padding) ?? 0;
+  const sceneWidth = toFiniteOrUndefined(scene.width) ?? 0;
+  const sceneHeight = toFiniteOrUndefined(scene.height) ?? 0;
+  const padX = Math.ceil((sceneWidth * padding) / gridSize) * gridSize;
+  const padY = Math.ceil((sceneHeight * padding) / gridSize) * gridSize;
   const primaryPaths = [normalizePath(scene.img), normalizePath(scene.background?.src)];
   for (const path of primaryPaths) {
     if (!path) continue;
@@ -172,8 +183,8 @@ export const getFoundrySceneMapSources = (
       sourceIndex: -1,
       path,
       placement: {
-        x: offsetX,
-        y: offsetY,
+        x: padX + (offsetX ?? 0),
+        y: padY + (offsetY ?? 0),
         rotation: toFiniteOrUndefined(background?.rotation),
         scaleX: toFiniteOrUndefined(background?.scaleX),
         scaleY: toFiniteOrUndefined(background?.scaleY),

@@ -30,6 +30,13 @@ export type { LightImportOptions } from "./vttItems";
 type VTTData = VTTMapData;
 
 import JSZip from 'jszip';
+import {
+    computeLayoutPositions,
+    layoutMapGroups,
+    snapToNearestGrid,
+    snapUpToGrid,
+    type MapLayoutMode,
+} from './mapLayout';
 
 const DEFAULT_NEW_SCENE_GRID_DPI = 150;
 const DYNAMIC_FOG_LIGHT_KEY = "rodeo.owlbear.dynamic-fog/light";
@@ -422,7 +429,7 @@ function getImageTypeFromBase64(base64Data: string): 'image/png' | 'image/webp' 
 export type CompressionMode = 'none' | 'standard' | 'high';
 export type VideoCodecPreference = 'auto' | 'av1' | 'h265' | 'vp9' | 'h264';
 type TranscodeCodecPreference = Exclude<VideoCodecPreference, 'auto'>;
-export type MapLayoutMode = 'GRID' | 'ROW' | 'COLUMN' | 'STACK';
+export type { MapLayoutMode };
 export type MapPlacementMode = 'RIGHT' | 'BELOW' | 'ORIGIN';
 
 export interface FogImportOptions {
@@ -2136,80 +2143,6 @@ function clampPositiveNumber(value: number | undefined, fallback: number): numbe
     return value;
 }
 
-function snapUpToGrid(value: number, gridSize: number): number {
-    const safeGridSize = clampPositiveNumber(gridSize, 100);
-    return Math.ceil(value / safeGridSize) * safeGridSize;
-}
-
-function snapToNearestGrid(value: number, gridSize: number): number {
-    const safeGridSize = clampPositiveNumber(gridSize, 100);
-    return Math.round(value / safeGridSize) * safeGridSize;
-}
-
-function computeLayoutPositions(
-    widths: number[],
-    heights: number[],
-    layout: MapLayoutMode,
-    spacing: number,
-    gridSize: number,
-    snapToGrid = true
-): Vector2[] {
-    const positions: Vector2[] = [];
-    const normalizedSpacing = Math.max(0, spacing);
-    const safeGridSize = clampPositiveNumber(gridSize, 100);
-
-    if (layout === 'STACK') {
-        for (let i = 0; i < widths.length; i++) {
-            positions.push({ x: 0, y: 0 });
-        }
-        return positions;
-    }
-
-    if (layout === 'ROW') {
-        let x = 0;
-        for (let i = 0; i < widths.length; i++) {
-            positions.push({ x, y: 0 });
-            const nextX = x + widths[i] + normalizedSpacing;
-            x = snapToGrid ? snapUpToGrid(nextX, safeGridSize) : nextX;
-        }
-        return positions;
-    }
-
-    if (layout === 'COLUMN') {
-        let y = 0;
-        for (let i = 0; i < widths.length; i++) {
-            positions.push({ x: 0, y });
-            const nextY = y + heights[i] + normalizedSpacing;
-            y = snapToGrid ? snapUpToGrid(nextY, safeGridSize) : nextY;
-        }
-        return positions;
-    }
-
-    const columns = Math.max(1, Math.ceil(Math.sqrt(widths.length)));
-    let rowMaxHeight = 0;
-    let x = 0;
-    let y = 0;
-
-    for (let i = 0; i < widths.length; i++) {
-        const column = i % columns;
-        if (column === 0) {
-            if (i > 0) {
-                const nextY = y + rowMaxHeight + normalizedSpacing;
-                y = snapToGrid ? snapUpToGrid(nextY, safeGridSize) : nextY;
-            }
-            x = 0;
-            rowMaxHeight = 0;
-        }
-
-        positions.push({ x, y });
-        const nextX = x + widths[i] + normalizedSpacing;
-        x = snapToGrid ? snapUpToGrid(nextX, safeGridSize) : nextX;
-        rowMaxHeight = Math.max(rowMaxHeight, heights[i]);
-    }
-
-    return positions;
-}
-
 async function waitForPickerOpenTransition(): Promise<void> {
     if (typeof window === 'undefined') {
         return;
@@ -2558,30 +2491,18 @@ async function prepareMapSources(
     const shouldSnapToGrid = options.snapToGrid ?? true;
     const layout = options.layout ?? 'GRID';
 
-    const displayWidths = selectedWithMetadata.map(({ selectedImage }) => {
-        const entry = selectedImage;
-        const sourceDpi = clampPositiveNumber(entry.grid?.dpi, 100);
-        return (entry.image.width * targetDpi / sourceDpi) * scale;
-    });
-    const displayHeights = selectedWithMetadata.map(({ selectedImage }) => {
-        const entry = selectedImage;
-        const sourceDpi = clampPositiveNumber(entry.grid?.dpi, 100);
-        return (entry.image.height * targetDpi / sourceDpi) * scale;
-    });
-    const positions = computeLayoutPositions(displayWidths, displayHeights, layout, spacing, targetDpi, shouldSnapToGrid);
-
     if (onProgress) {
         onProgress(92);
     }
 
-    return selectedWithMetadata.map(({ selectedImage, sourceMeta, metadataMatched }, index) => {
+    const resolved = selectedWithMetadata.map(({ selectedImage, sourceMeta }, index) => {
         if (!sourceMeta) {
             console.warn(`No metadata match found for selected map "${selectedImage.name}". Importing without wall data.`);
         }
 
         const sourceDpi = clampPositiveNumber(selectedImage.grid?.dpi, 100);
         const mapPlacement = sourceMeta?.mapPlacement;
-        let position = positions[index];
+        let placement: Vector2 | undefined = undefined;
         let resolvedScale: Vector2 = { x: 1, y: 1 };
         let resolvedRotation = 0;
         let resolvedZIndex: number | undefined = undefined;
@@ -2590,16 +2511,15 @@ async function prepareMapSources(
 
         if (mapPlacement) {
             const targetDpiRatio = targetDpi / sourceDpi;
-            const mappedX = typeof mapPlacement.x === 'number' && Number.isFinite(mapPlacement.x)
-                ? mapPlacement.x * targetDpiRatio
-                : undefined;
-            const mappedY = typeof mapPlacement.y === 'number' && Number.isFinite(mapPlacement.y)
-                ? mapPlacement.y * targetDpiRatio
-                : undefined;
-            if (typeof mappedX === 'number' || typeof mappedY === 'number') {
-                position = {
-                    x: typeof mappedX === 'number' ? mappedX : position.x,
-                    y: typeof mappedY === 'number' ? mappedY : position.y,
+            if (
+                typeof mapPlacement.x === 'number' && Number.isFinite(mapPlacement.x)
+                && typeof mapPlacement.y === 'number' && Number.isFinite(mapPlacement.y)
+            ) {
+                // Position inside the source scene. Only the offsets between maps
+                // of the same scene matter; layoutMapGroups moves the scene as a block.
+                placement = {
+                    x: mapPlacement.x * targetDpiRatio * scale,
+                    y: mapPlacement.y * targetDpiRatio * scale,
                 };
             }
 
@@ -2649,18 +2569,53 @@ async function prepareMapSources(
             );
         }
 
+        const displayWidth = baseWidth * Math.abs(resolvedScale.x) * scale;
+        const displayHeight = baseHeight * Math.abs(resolvedScale.y) * scale;
+        const groupKey = sourceMeta?.foundryMapIdentity?.sceneId
+            ?? sourceMeta?.sourceKey?.split('::')[0]
+            ?? sourceMeta?.sourceSceneName;
+
+        return {
+            placement,
+            groupKey,
+            displayWidth,
+            displayHeight,
+            resolvedScale,
+            resolvedRotation,
+            resolvedZIndex,
+        };
+    });
+
+    const positions = layoutMapGroups(
+        resolved.map((entry) => ({
+            groupKey: entry.groupKey,
+            width: entry.displayWidth,
+            height: entry.displayHeight,
+            placement: entry.placement,
+        })),
+        layout,
+        spacing,
+        targetDpi,
+        shouldSnapToGrid
+    );
+
+    return selectedWithMetadata.map(({ selectedImage, sourceMeta, metadataMatched }, index) => {
+        const {
+            displayWidth,
+            displayHeight,
+            resolvedScale,
+            resolvedRotation,
+            resolvedZIndex,
+        } = resolved[index];
+        let position = positions[index];
+
         if (
             Number.isFinite(resolvedRotation)
             && normalizeDegrees(resolvedRotation) !== 0
-            && Number.isFinite(baseWidth)
-            && Number.isFinite(baseHeight)
-            && baseWidth > 0
-            && baseHeight > 0
+            && displayWidth > 0
+            && displayHeight > 0
         ) {
-            const localCenter = {
-                x: (baseWidth * Math.abs(resolvedScale.x) * scale) / 2,
-                y: (baseHeight * Math.abs(resolvedScale.y) * scale) / 2,
-            };
+            const localCenter = { x: displayWidth / 2, y: displayHeight / 2 };
             position = compensateForCenterAnchoredRotation(position, localCenter, resolvedRotation);
         }
 
@@ -2770,10 +2725,8 @@ export async function addMapsToCurrentScene(
     for (const entry of positionedPrepared) {
         if (!entry.wallData) continue;
         let addedFeaturesForMap = false;
-        const sourceScale = {
-            x: entry.scale.x * scale,
-            y: entry.scale.y * scale,
-        };
+        // Scene features use scene coordinates; a tile's own scale must not stretch them.
+        const sourceScale = { x: scale, y: scale };
         if (includeDrawings && entry.wallData.drawings && entry.wallData.drawings.length > 0) {
             const drawings = applyMapRotationToImportedItems(
                 await createDrawingItems(entry.wallData, entry.position, sourceScale, targetDpi),
@@ -3249,10 +3202,8 @@ export async function createSceneWithMultipleMaps(
         for (const entry of prepared) {
             if (!entry.wallData) continue;
             let addedFeaturesForMap = false;
-            const sourceScale = {
-                x: entry.scale.x * scale,
-                y: entry.scale.y * scale,
-            };
+            // Scene features use scene coordinates; a tile's own scale must not stretch them.
+            const sourceScale = { x: scale, y: scale };
             if (includeDrawings && entry.wallData.drawings && entry.wallData.drawings.length > 0) {
                 const drawings = applyMapRotationToImportedItems(
                     await createDrawingItems(entry.wallData, entry.position, sourceScale, targetDpi),
@@ -4021,8 +3972,7 @@ export async function addItemsFromData(
     } = {}
 ): Promise<void> {
     if (!await OBR.scene.isReady()) {
-        console.error("Scene is not ready. Please wait until the scene is fully loaded.");
-        return;
+        throw new Error("The scene isn't ready yet. Wait for it to finish loading and try again.");
     }
 
     if (!processedData.resolution?.pixels_per_grid) {

@@ -25,7 +25,7 @@ This will create a new scene using your VTT file or raw media file. If a VTT fil
 
 1. Click the Scene Importer icon in the top left corner.
 2. Select your `.uvtt`, `.dd2vtt`, `.zip` module file, raw image, raw video, or paste a URL. _(Note: Standalone FoundryVTT .json config files are not supported for new scene creation as they typically don't include an embedded map image. Upload a Foundry ZIP module instead)._
-3. Choose your compression mode ([see below](#compression-modes)).
+3. Pick your Owlbear plan under "Your Owlbear plan" ([see below](#compression-modes)). The extension remembers it for next time.
 4. Click "Create New Scene". This can take a moment, depending on the file size and compression.
 5. Once the process is complete, a new scene with your map will be available in your scenes list.
 
@@ -63,12 +63,12 @@ Owlbear Rodeo has specific file size limits depending on your subscription tier.
 
 Select the option that includes your current Owlbear Rodeo subscription tier:
 
-- **Images:** Nestling / Fledgeling (max 25MB) or Bestling (max 50MB)
-- **Videos:** Nestling (max 50MB) or Fledgeling / Bestling (max 100MB)
+- **Images:** Nestling / Fledgling (max 25MB) or Bestling (max 50MB)
+- **Videos:** Nestling (max 50MB) or Fledgling / Bestling (max 100MB)
 
 | Mode               | Description                                                                                                                                                        |
 | :----------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **No Compression** | Uploads the original file without modification. The upload will fail if the file exceeds your account's size limit.                                                |
+| **Don't compress**   | Uploads the original file without modification. The upload will fail if the file exceeds your account's size limit.                                                |
 | **Your Tier Name** | Compresses the file to fit your selected tier's limit. Images are converted to WebP and quality is incrementally reduced until the file is under the maximum size. |
 
 _Advanced video compression settings (such as format selection, audio removal, and resolution limits) are also available directly in the importer window._

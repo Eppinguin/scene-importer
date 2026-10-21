@@ -36,10 +36,12 @@ import {
 import OBR, { type Theme } from "@owlbear-rodeo/sdk";
 import JSZip from "jszip";
 import Box from "@mui/material/Box";
+import Chip from "@mui/material/Chip";
 import Button from "@mui/material/Button";
 import Checkbox from "@mui/material/Checkbox";
 import FormControl from "@mui/material/FormControl";
 import FormControlLabel from "@mui/material/FormControlLabel";
+import FormHelperText from "@mui/material/FormHelperText";
 import InputLabel from "@mui/material/InputLabel";
 import LinearProgress from "@mui/material/LinearProgress";
 import MenuItem from "@mui/material/MenuItem";
@@ -108,6 +110,9 @@ type MapWorkflowRunOptions = {
 };
 
 const PREVIEW_HOVER_OPEN_DELAY_MS = 500;
+// Busy states that run inside Owlbear and cannot be cancelled from here.
+const UPLOADING_BUSY_LABEL = "Uploading to Owlbear…";
+const ADDING_BUSY_LABEL = "Adding to the scene…";
 const PREVIEW_TOUCH_OPEN_DELAY_MS = 240;
 const PREVIEW_TOUCH_RELEASE_THRESHOLD_MS = 120;
 
@@ -276,6 +281,92 @@ const wallDataHasWallsOrDoors = (
   );
 };
 
+type FeatureCounts = {
+  walls: number;
+  doors: number;
+  lights: number;
+  drawings: number;
+};
+
+const EMPTY_FEATURE_COUNTS: FeatureCounts = {
+  walls: 0,
+  doors: 0,
+  lights: 0,
+  drawings: 0,
+};
+
+const arrayLength = (value: unknown): number =>
+  Array.isArray(value) ? value.length : 0;
+
+const countSceneFeatures = (data: unknown): FeatureCounts => {
+  if (!data || typeof data !== "object") return EMPTY_FEATURE_COUNTS;
+  if (isFoundryVTTData(data)) {
+    const walls = Array.isArray(data.walls) ? data.walls : [];
+    const doors = walls.filter((wall) => (wall?.door ?? 0) > 0).length;
+    return {
+      walls: walls.length - doors,
+      doors,
+      lights: arrayLength(data.lights),
+      drawings: arrayLength(data.drawings),
+    };
+  }
+  const vttData = data as Partial<VTTMapData>;
+  return {
+    walls:
+      arrayLength(vttData.line_of_sight) +
+      arrayLength(vttData.objects_line_of_sight),
+    doors: arrayLength(vttData.portals),
+    lights: arrayLength(vttData.lights),
+    drawings: arrayLength(vttData.drawings),
+  };
+};
+
+const sumFeatureCounts = (counts: FeatureCounts[]): FeatureCounts =>
+  counts.reduce(
+    (total, next) => ({
+      walls: total.walls + next.walls,
+      doors: total.doors + next.doors,
+      lights: total.lights + next.lights,
+      drawings: total.drawings + next.drawings,
+    }),
+    EMPTY_FEATURE_COUNTS,
+  );
+
+const COMPRESSION_MODE_STORAGE_KEY = "scene-importer:compression-mode";
+
+const readStoredCompressionMode = (): CompressionMode => {
+  try {
+    const stored = window.localStorage.getItem(COMPRESSION_MODE_STORAGE_KEY);
+    if (stored === "none" || stored === "standard" || stored === "high") {
+      return stored;
+    }
+  } catch {
+    // Storage can be unavailable in sandboxed iframes; fall back to the default.
+  }
+  return "standard";
+};
+
+const storeCompressionMode = (mode: CompressionMode) => {
+  try {
+    window.localStorage.setItem(COMPRESSION_MODE_STORAGE_KEY, mode);
+  } catch {
+    // Not persisting is fine; the default stays safe for every tier.
+  }
+};
+
+const pluralize = (count: number, singular: string, plural = `${singular}s`) =>
+  `${count} ${count === 1 ? singular : plural}`;
+
+const describeMapPickerStage = (stage: string | null): string | null => {
+  if (stage === "Choose map storage location") {
+    return "Owlbear asks where to store the maps. After that, its map picker opens: select the maps that were just uploaded.";
+  }
+  if (stage === "Select uploaded maps") {
+    return "Select the maps that were just uploaded in Owlbear's picker, then confirm.";
+  }
+  return null;
+};
+
 function isRawMediaFile(file: File): boolean {
   const lowerName = file.name.toLowerCase();
   return (
@@ -353,6 +444,44 @@ const hashMapSourceSignature = (value: string): string => {
   return (hash >>> 0).toString(36);
 };
 
+function ImportToggleChip({
+  label,
+  checked,
+  onToggle,
+  disabled,
+}: {
+  label: string;
+  checked: boolean;
+  onToggle: (next: boolean) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <Chip
+      label={label}
+      clickable
+      size="small"
+      color={checked ? "primary" : "default"}
+      variant={checked ? "filled" : "outlined"}
+      className={`import-chip${checked ? "" : " is-off"}`}
+      icon={
+        checked ? (
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+            <path
+              d="M5 12.5l4.5 4.5L19 7.5"
+              strokeWidth="2.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        ) : undefined
+      }
+      aria-pressed={checked}
+      disabled={disabled}
+      onClick={() => onToggle(!checked)}
+    />
+  );
+}
+
 function App() {
   const queryParams = new URLSearchParams(window.location.search);
   const isContextMenuMode = queryParams.get("context") === "true";
@@ -363,9 +492,7 @@ function App() {
     queryParams.get("anchorLogicalMapId")?.trim() || "";
   const contextAnchorLayerId = queryParams.get("anchorLayerId")?.trim() || "";
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [selectedWallDataFile, setSelectedWallDataFile] = useState<File | null>(
-    null,
-  );
+  const [, setSelectedWallDataFile] = useState<File | null>(null);
   const [selectedWallData, setSelectedWallData] =
     useState<CompanionWallData | null>(null);
   const [selectedRawFiles, setSelectedRawFiles] = useState<File[]>([]);
@@ -422,6 +549,7 @@ function App() {
   const [hoveredSceneThumb, setHoveredSceneThumb] = useState<{
     url: string;
     isVideo?: boolean;
+    name?: string;
   } | null>(null);
   const [canHoverPreview, setCanHoverPreview] = useState(false);
   const [touchMultiSelectMode, setTouchMultiSelectMode] = useState(false);
@@ -430,14 +558,20 @@ function App() {
     null,
   );
 
-  const [isFoundryFormat, setIsFoundryFormat] = useState(false);
+  const [, setIsFoundryFormat] = useState(false);
   const [hasImage, setHasImage] = useState(false);
   const [selectedFileHasWallsOrDoors, setSelectedFileHasWallsOrDoors] =
     useState(false);
   const [selectedFileHasDrawings, setSelectedFileHasDrawings] = useState(false);
   const [selectedFileHasLights, setSelectedFileHasLights] = useState(false);
-  const [compressionMode, setCompressionMode] =
-    useState<CompressionMode>("standard");
+  const [selectedFileFeatureCounts, setSelectedFileFeatureCounts] =
+    useState<FeatureCounts>(EMPTY_FEATURE_COUNTS);
+  const [zipSourceName, setZipSourceName] = useState<string | null>(null);
+  const [busyLabel, setBusyLabel] = useState<string | null>(null);
+  const [multiSceneNameEdited, setMultiSceneNameEdited] = useState(false);
+  const [compressionMode, setCompressionMode] = useState<CompressionMode>(
+    readStoredCompressionMode,
+  );
   const [preferredVideoCodec, setPreferredVideoCodec] =
     useState<VideoCodecPreference>("auto");
   const [browserCodecAvailability, setBrowserCodecAvailability] =
@@ -459,6 +593,7 @@ function App() {
   const [theme, setTheme] = useState<Theme | null>(null);
   const [isGM, setIsGM] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const fileLoadTokenRef = useRef(0);
   const containerRef = useRef<HTMLDivElement>(null);
   const compressionAbortRef = useRef<AbortController | null>(null);
   const heightRafRef = useRef<number | null>(null);
@@ -485,7 +620,7 @@ function App() {
 
   const schedulePreviewOpen = (
     sourceIndex: number,
-    preview: { url: string; isVideo?: boolean },
+    preview: { url: string; isVideo?: boolean; name?: string },
     delayMs: number,
     onShow?: () => void,
   ) => {
@@ -892,7 +1027,6 @@ function App() {
       hasWallImportSources ||
       hasDrawingImportSources ||
       hasLightImportSources;
-  const hasQuickImportOptions = includeMapImages && hasImage;
   const hasAdvancedOptionContent =
     hasMapWorkflowSources ||
     hasWallImportSources ||
@@ -900,6 +1034,65 @@ function App() {
     hasLightImportSources ||
     hasImage;
   const containerClassName = `container ${isContextMenuMode ? "context-mode" : "action-mode"} ${availableScenes.length > 0 ? "has-scenes" : ""}`;
+  const hasLoadedSource =
+    !!selectedFile ||
+    selectedRawFiles.length > 0 ||
+    selectedPairedImports.length > 0 ||
+    availableScenes.length > 0;
+  const loadedSourceLabel =
+    availableScenes.length > 0
+      ? `${zipSourceName ?? "Module"} · ${pluralize(availableScenes.length, "scene")}`
+      : selectedPairedImports.length > 0
+        ? `${pluralize(selectedPairedImports.length, "map")} with wall files`
+        : selectedRawFiles.length > 0
+          ? pluralize(selectedRawFiles.length, "file")
+          : (selectedFile?.name ?? null);
+  const loadedFeatureCounts =
+    availableScenes.length > 0
+      ? sumFeatureCounts(
+          selectedScenes.map((scene) => countSceneFeatures(scene.data)),
+        )
+      : selectedPairedImports.length > 0
+        ? sumFeatureCounts(
+            selectedPairedImports.map((selection) =>
+              countSceneFeatures(selection.wallData),
+            ),
+          )
+        : selectedFile && !isRawMediaFile(selectedFile)
+          ? selectedFileFeatureCounts
+          : countSceneFeatures(selectedWallData);
+  const loadedMapCount = hasMapWorkflowSources
+    ? Math.max(selectedSourceCount, 1)
+    : 0;
+  const wallChipLabel = (() => {
+    const { walls, doors } = loadedFeatureCounts;
+    if (walls === 0 && doors === 0) return "Walls & doors";
+    if (doors === 0) return pluralize(walls, "wall");
+    if (walls === 0) return pluralize(doors, "door");
+    return `${pluralize(walls, "wall")}, ${pluralize(doors, "door")}`;
+  })();
+  const nothingEnabledToImport =
+    hasLoadedSource && !wantsMapImport && !wantsFogFeatureImport;
+  const usesEditableSceneName =
+    shouldUseMultiMapSceneCreation &&
+    !(availableScenes.length > 0 && selectedScenes.length === 1);
+  const createSceneButtonLabel =
+    pendingMapSelection?.action === "multi-scene"
+      ? "Continue Creating Scene"
+      : usesEditableSceneName
+        ? `Create Scene with ${pluralize(loadedMapCount, "Map")}`
+        : "Create New Scene";
+  const importToCurrentButtonLabel =
+    pendingMapSelection?.action === "add-current" && wantsMapImport
+      ? "Continue Adding Maps"
+      : wantsMapImport
+        ? loadedMapCount > 1
+          ? `Add ${loadedMapCount} Maps to Current Scene`
+          : "Add Map to Current Scene"
+        : wantsWallDoorImport
+          ? "Add Walls to Current Scene"
+          : "Add to Current Scene";
+  const mapPickerHint = describeMapPickerStage(compressionStage);
 
   useEffect(
     () =>
@@ -1040,7 +1233,7 @@ function App() {
 
           if (!probe.readable) {
             setUnsupported(
-              "Compression for this video is not supported by this browser. No Compression has been selected automatically.",
+              "Compression for this video is not supported by this browser. The original file will be uploaded instead.",
             );
             return;
           }
@@ -1053,8 +1246,8 @@ function App() {
           if (!preflight.supported) {
             setUnsupported(
               preflight.reason
-                ? `Compression for this file is not supported by this browser (${preflight.reason}). No Compression has been selected automatically.`
-                : "Compression for this file is not supported by this browser. No Compression has been selected automatically.",
+                ? `Compression for this file is not supported by this browser (${preflight.reason}). The original file will be uploaded instead.`
+                : "Compression for this file is not supported by this browser. The original file will be uploaded instead.",
             );
             return;
           }
@@ -1080,7 +1273,7 @@ function App() {
 
       if (!probe.readable) {
         setUnsupported(
-          "Compression for this video is not supported by this browser. No Compression has been selected automatically.",
+          "Compression for this video is not supported by this browser. The original file will be uploaded instead.",
         );
       } else {
         const preflight = await preflightVideoCompression(
@@ -1091,8 +1284,8 @@ function App() {
         if (!preflight.supported) {
           setUnsupported(
             preflight.reason
-              ? `Compression for this file is not supported by this browser (${preflight.reason}). No Compression has been selected automatically.`
-              : "Compression for this file is not supported by this browser. No Compression has been selected automatically.",
+              ? `Compression for this file is not supported by this browser (${preflight.reason}). The original file will be uploaded instead.`
+              : "Compression for this file is not supported by this browser. The original file will be uploaded instead.",
           );
         } else {
           setSupported();
@@ -1375,20 +1568,31 @@ function App() {
       .replace(/\.[^/.]+$/, "")
       .trim();
 
-  const handleZipFile = async (fileOrBlob: Blob | File) => {
+  const handleZipFile = async (
+    fileOrBlob: Blob | File,
+    sourceName = fileOrBlob instanceof File ? fileOrBlob.name : "module.zip",
+  ) => {
+    const loadToken = ++fileLoadTokenRef.current;
+    const isStale = () => loadToken !== fileLoadTokenRef.current;
     setIsLoading(true);
+    setBusyLabel(`Reading ${sourceName}…`);
     try {
       const zip = await JSZip.loadAsync(fileOrBlob);
-      setZipObject(zip);
+      if (isStale()) return;
       const { scenes, folders } = await extractScenesFromFoundryZip(
         zip,
         fileOrBlob instanceof File ? fileOrBlob.name : "module",
       );
+      if (isStale()) return;
       const sceneList: SceneInfo[] = scenes;
 
       if (sceneList.length > 0) {
         // Pre-fetch thumbnails as object URLs
-        for (const s of sceneList) {
+        for (const [sceneOffset, s] of sceneList.entries()) {
+          if (isStale()) return;
+          setBusyLabel(
+            `Loading scene previews (${sceneOffset + 1}/${sceneList.length})…`,
+          );
           // V11+ stores thumbnails in assets/scenes/<id>-thumb.webp
           const sceneId = s.data._id || "";
           const v11ThumbPath = sceneId
@@ -1418,6 +1622,14 @@ function App() {
           }
         }
 
+        if (isStale()) {
+          sceneList.forEach((scene) => {
+            if (scene.thumbUrl) URL.revokeObjectURL(scene.thumbUrl);
+          });
+          return;
+        }
+        setZipObject(zip);
+        setZipSourceName(sourceName);
         setAvailableScenes(sceneList);
         setAvailableSceneFolders(folders);
         setSelectedSceneIndex(0);
@@ -1437,9 +1649,14 @@ function App() {
         const firstScene = sceneList[0].data;
         setHasImage(getSceneMapImagePaths(firstScene).length > 0);
         setMultiSceneName((sceneList[0].name || "Scene").trim() || "Scene");
+        setMultiSceneNameEdited(false);
       } else {
-        OBR.notification.show("No scenes found in this ZIP.", "WARNING");
+        OBR.notification.show(
+          "No Foundry scenes were found in this ZIP. Pick a Foundry module or world ZIP.",
+          "WARNING",
+        );
         setZipObject(null);
+        setZipSourceName(null);
         setAvailableScenes([]);
         setAvailableSceneFolders([]);
         setSelectedSceneIndices([]);
@@ -1452,9 +1669,14 @@ function App() {
         setSelectedFileHasLights(false);
       }
     } catch (e) {
+      if (isStale()) return;
       console.error(e);
-      OBR.notification.show("Failed to parse ZIP file.", "ERROR");
+      OBR.notification.show(
+        "This ZIP could not be read. Check that the download finished and try again.",
+        "ERROR",
+      );
       setZipObject(null);
+      setZipSourceName(null);
       setAvailableScenes([]);
       setAvailableSceneFolders([]);
       setSelectedSceneIndices([]);
@@ -1465,8 +1687,19 @@ function App() {
       setSelectedFileHasWallsOrDoors(false);
       setSelectedFileHasDrawings(false);
       setSelectedFileHasLights(false);
+    } finally {
+      if (!isStale()) {
+        setIsLoading(false);
+        setBusyLabel(null);
+      }
     }
+  };
+
+  const cancelFileLoad = () => {
+    fileLoadTokenRef.current++;
+    if (fileInputRef.current) fileInputRef.current.value = "";
     setIsLoading(false);
+    setBusyLabel(null);
   };
 
   const normalizeCorsUrl = (url: string): string => {
@@ -1517,7 +1750,8 @@ function App() {
         : null;
 
     if (downloadUrl) {
-      OBR.notification.show("Downloading module ZIP...", "INFO");
+      setIsLoading(true);
+      setBusyLabel("Downloading module ZIP…");
 
       let zipRes;
       const targetUrl = normalizeCorsUrl(downloadUrl);
@@ -1534,7 +1768,10 @@ function App() {
         throw new Error(`HTTP Error ${zipRes.status} downloading ZIP file.`);
 
       const zipBlob = await zipRes.blob();
-      await handleZipFile(zipBlob);
+      await handleZipFile(
+        zipBlob,
+        downloadUrl.split("/").pop()?.split("?")[0] || "module.zip",
+      );
       return;
     }
 
@@ -1568,6 +1805,7 @@ function App() {
     setSelectedFileHasWallsOrDoors(fileHasWallsOrDoors);
     setSelectedFileHasDrawings(fileHasDrawings);
     setSelectedFileHasLights(fileHasLights);
+    setSelectedFileFeatureCounts(countSceneFeatures(fileData));
 
     const fileObj =
       originalBlob instanceof File
@@ -1591,6 +1829,8 @@ function App() {
     const lowerName = file.name.toLowerCase();
     return (
       lowerName.endsWith(".json") ||
+      lowerName.endsWith(".uvtt") ||
+      lowerName.endsWith(".dd2vtt") ||
       file.type === "application/json" ||
       file.type === "application/octet-stream"
     );
@@ -1772,12 +2012,15 @@ function App() {
   const handleFetchUrl = async () => {
     if (!moduleUrl) return;
     setIsLoading(true);
+    setBusyLabel("Downloading…");
     setManualDownloadUrl(null);
+    const fetchToken = fileLoadTokenRef.current;
     try {
       let res;
       const targetUrl = normalizeCorsUrl(moduleUrl);
       try {
         res = await fetch(targetUrl);
+        if (fetchToken !== fileLoadTokenRef.current) return;
       } catch {
         setManualDownloadUrl(targetUrl);
         throw new Error(
@@ -1800,9 +2043,12 @@ function App() {
       ) {
         try {
           const zipBlob = await res.blob();
-          await handleZipFile(zipBlob);
+          await handleZipFile(
+            zipBlob,
+            moduleUrl.split("/").pop()?.split("?")[0] || "module.zip",
+          );
           if (fileInputRef.current) fileInputRef.current.value = "";
-          setIsLoading(false);
+          setShowUrlInput(false);
           return; // Successfully handled as zip
         } catch (e) {
           // Might not actually be a zip, fallback to text parsing if needed
@@ -1828,6 +2074,7 @@ function App() {
           );
           if (fileInputRef.current) fileInputRef.current.value = "";
           setIsLoading(false);
+          setBusyLabel(null);
           return;
         }
 
@@ -1837,7 +2084,9 @@ function App() {
         const file = new File([mediaBlob], fileName, { type: mediaBlob.type });
         processMediaFile(file);
         if (fileInputRef.current) fileInputRef.current.value = "";
+        setShowUrlInput(false);
         setIsLoading(false);
+        setBusyLabel(null);
         return;
       }
 
@@ -1858,6 +2107,7 @@ function App() {
 
       await processJsonData(fileData, fileName, blob);
       if (fileInputRef.current) fileInputRef.current.value = "";
+      setShowUrlInput(false);
     } catch (e: unknown) {
       console.error(e);
       const errorMessage = e instanceof Error ? e.message : "Unknown error";
@@ -1869,6 +2119,7 @@ function App() {
       }
     }
     setIsLoading(false);
+    setBusyLabel(null);
   };
 
   const handleFileSelect = async (
@@ -1904,7 +2155,7 @@ function App() {
 
           if (pairedImports.length === 0) {
             await OBR.notification.show(
-              "No matching media/JSON filename pairs were found. Make sure each image/video and its Foundry JSON share the same base name.",
+              "No matching pairs found. Give each image or video the same name as its wall file (e.g. cave.png + cave.uvtt).",
               "WARNING",
             );
             if (fileInputRef.current) {
@@ -1917,7 +2168,7 @@ function App() {
             const skippedCount =
               unmatchedMediaFiles.length + unmatchedJsonFiles.length;
             await OBR.notification.show(
-              `${skippedCount} unpaired file(s) were skipped because they did not match by name.`,
+              `${pluralize(skippedCount, "file")} skipped because no partner with the same name was selected.`,
               "WARNING",
             );
           }
@@ -1951,7 +2202,7 @@ function App() {
 
       if (!files.every((file) => isRawMediaFile(file))) {
         await OBR.notification.show(
-          "Select image/video files only, or select matching image/video and wall data JSON files together.",
+          "Pick several images or videos, or pair each one with a wall file of the same name (e.g. cave.png + cave.uvtt).",
           "WARNING",
         );
         if (fileInputRef.current) {
@@ -2021,6 +2272,8 @@ function App() {
           await processJsonData(fileData, file.name, file);
         } catch (error: unknown) {
           console.error("Error parsing file:", error);
+          setIsLoading(false);
+          setBusyLabel(null);
           const errMessage = error instanceof Error ? error.message : "";
 
           if (errMessage.includes("CORS blocked auto-download")) {
@@ -2200,7 +2453,20 @@ function App() {
             name: mapName,
             mediaBlob,
             dpi: wallData.resolution.pixels_per_grid,
-            wallData: index === 0 ? wallData : undefined,
+            // Walls are positioned relative to the first map, so measure them
+            // from that map's corner (a tile when the scene has no background).
+            wallData:
+              index === 0
+                ? Number.isFinite(mapSource.placement?.x) &&
+                  Number.isFinite(mapSource.placement?.y)
+                  ? convertFoundryToVTTData(scene.data, {
+                      origin: {
+                        x: mapSource.placement?.x as number,
+                        y: mapSource.placement?.y as number,
+                      },
+                    })
+                  : wallData
+                : undefined,
             sourceKey: buildFoundryMapSourceKey(scene, mapPath, index),
             sourceSceneName: scene.name || "Scene",
             foundryMapIdentity,
@@ -2371,7 +2637,7 @@ function App() {
         setPendingMapSelection({ token: error.token, action: "add-current" });
         setLastMapWorkflowAction("add-current");
         await OBR.notification.show(
-          "No maps were selected. Click Continue Map Selection to reopen the picker without re-uploading.",
+          "No maps were picked. Press Continue to reopen the picker. Your maps are already uploaded.",
           "INFO",
         );
         return;
@@ -2468,7 +2734,7 @@ function App() {
         setPendingMapSelection({ token: error.token, action: "multi-scene" });
         setLastMapWorkflowAction("multi-scene");
         await OBR.notification.show(
-          "No maps were selected. Click Continue Map Selection to reopen the picker without re-uploading.",
+          "No maps were picked. Press Continue to reopen the picker. Your maps are already uploaded.",
           "INFO",
         );
         return;
@@ -2666,12 +2932,13 @@ function App() {
       setUploadProgress(null);
       setCompressionStage(null);
       setIsLoading(true);
+      setBusyLabel(UPLOADING_BUSY_LABEL);
 
       OBR.modal.close("com.eppinguin.scene-importer/modal");
     } catch (error) {
       if (error instanceof MapSelectionPendingError) {
         await OBR.notification.show(
-          "No maps were selected. Re-run Create New Scene to reopen map selection.",
+          "No maps were picked. Press Create New Scene again to reopen the picker.",
           "INFO",
         );
         return;
@@ -2752,6 +3019,7 @@ function App() {
       setCompressionStage(null);
       setMapFileProgress(null);
       setIsLoading(false);
+      setBusyLabel(null);
     }
   };
 
@@ -2828,6 +3096,7 @@ function App() {
     let globalFoundryAnchor: FoundrySceneAnchorOnTable | undefined;
 
     setIsLoading(true);
+    setBusyLabel(ADDING_BUSY_LABEL);
     try {
       if (
         shouldUseContextFoundryLogicalMap &&
@@ -2996,6 +3265,7 @@ function App() {
       OBR.notification.show(`Error adding to scene: ${errorMessage}`, "ERROR");
     } finally {
       setIsLoading(false);
+      setBusyLabel(null);
     }
   };
 
@@ -3018,7 +3288,9 @@ function App() {
     const selectedScene = availableScenes[sceneIndex];
     if (selectedScene) {
       setHasImage(getSceneMapImagePaths(selectedScene.data).length > 0);
-      setMultiSceneName((selectedScene.name || "Scene").trim() || "Scene");
+      if (!multiSceneNameEdited) {
+        setMultiSceneName((selectedScene.name || "Scene").trim() || "Scene");
+      }
     }
 
     if (isContextMenuMode) {
@@ -3081,6 +3353,21 @@ function App() {
       <div
         key={scene.data._id || `${sceneIndex}-${scene.name}`}
         className={`scene-card ${isSceneSelected(sceneIndex) ? "selected" : ""}`}
+        role="option"
+        tabIndex={0}
+        aria-selected={isSceneSelected(sceneIndex)}
+        aria-label={scene.name || `Scene ${sceneIndex + 1}`}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" && event.key !== " ") return;
+          event.preventDefault();
+          handleSceneCardSelection(
+            sceneIndex,
+            event.shiftKey,
+            event.metaKey ||
+              event.ctrlKey ||
+              (usesTouchSelectionControls && touchMultiSelectMode),
+          );
+        }}
         onClick={(event) => {
           if (suppressNextCardClickRef.current) {
             suppressNextCardClickRef.current = false;
@@ -3105,6 +3392,7 @@ function App() {
           const preview = {
             url: scene.thumbUrl,
             isVideo: scene.isVideo,
+            name: scene.name,
           };
 
           if (hoveredSceneThumb) {
@@ -3137,6 +3425,7 @@ function App() {
             {
               url: scene.thumbUrl,
               isVideo: scene.isVideo,
+              name: scene.name,
             },
             PREVIEW_TOUCH_OPEN_DELAY_MS,
             () => {
@@ -3165,6 +3454,7 @@ function App() {
             setHoveredSceneThumb({
               url: scene.thumbUrl,
               isVideo: scene.isVideo,
+              name: scene.name,
             });
             suppressNextCardClickRef.current = true;
             return;
@@ -3183,8 +3473,20 @@ function App() {
           clearPreviewOpenTimeout();
         }}>
         <div className="scene-thumb-container">
+          {isSceneSelected(sceneIndex) && (
+            <div className="scene-selected-badge" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                <path
+                  d="M5 12.5l4.5 4.5L19 7.5"
+                  strokeWidth="3"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </div>
+          )}
           {scene.isVideo && (
-            <div className="video-badge">
+            <div className="video-badge" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="currentColor">
                 <path d="M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z" />
               </svg>
@@ -3207,17 +3509,20 @@ function App() {
               <img
                 src={scene.thumbUrl}
                 className="scene-thumb"
-                alt={scene.name}
+                alt=""
                 loading="lazy"
                 decoding="async"
               />
             )
           ) : (
-            <span className="scene-thumb-placeholder">No Preview</span>
+            <span className="scene-thumb-placeholder" aria-hidden="true">
+              No preview
+            </span>
           )}
         </div>
         <div
           className="scene-name"
+          aria-hidden="true"
           title={scene.name || `Scene ${sceneIndex + 1}`}>
           {scene.name || `Scene ${sceneIndex + 1}`}
         </div>
@@ -3254,7 +3559,8 @@ function App() {
           onClick={() => toggleFolderExpanded(folder.id)}
           aria-expanded={expanded}
           aria-controls={`scene-folder-${folder.id}`}>
-          <span className={`scene-folder-caret${expanded ? " expanded" : ""}`}>
+          <span className={`scene-folder-caret${expanded ? " expanded" : ""}`}
+            aria-hidden="true">
             ▸
           </span>
           <span className="scene-folder-name" title={folder.name}>
@@ -3267,7 +3573,11 @@ function App() {
             className="scene-folder-content"
             id={`scene-folder-${folder.id}`}>
             {folder.sceneIndices.length > 0 && (
-              <div className="scene-gallery">
+              <div
+                className="scene-gallery"
+                role="listbox"
+                aria-label={folder.name}
+                aria-multiselectable={!isContextMenuMode}>
                 {folder.sceneIndices.map((sceneIndex) =>
                   renderSceneCard(sceneIndex),
                 )}
@@ -3293,26 +3603,55 @@ function App() {
           </Typography>
 
           <Stack className="file-upload" spacing={1}>
-            <input
-              type="file"
-              multiple
-              accept=".uvtt,.dd2vtt,.json,.zip,application/json,application/octet-stream,application/zip,image/*,video/*"
-              capture={undefined}
-              onChange={handleFileSelect}
-              ref={fileInputRef}
-              className="file-input"
+            <Button
+              component="label"
+              variant="outlined"
+              color={hasLoadedSource ? "inherit" : "primary"}
+              className={`file-picker${hasLoadedSource ? " has-file" : ""}`}
               disabled={isLoading}
-            />
+              fullWidth>
+              <span className="file-picker-title">
+                {loadedSourceLabel ??
+                  (isContextMenuMode
+                    ? contextAnchorMapName
+                      ? `Choose wall data for ${contextAnchorMapName}`
+                      : "Choose wall data"
+                    : "Choose a file")}
+              </span>
+              <span className="file-picker-hint">
+                {hasLoadedSource
+                  ? "Choose a different file"
+                  : isContextMenuMode
+                    ? ".uvtt, .dd2vtt, Foundry scene JSON, or module ZIP"
+                    : "Module ZIP, .uvtt, .dd2vtt, Foundry scene JSON, image, or video"}
+              </span>
+              <input
+                type="file"
+                multiple={!isContextMenuMode}
+                accept=".uvtt,.dd2vtt,.json,.zip,application/json,application/octet-stream,application/zip,image/*,video/*"
+                onChange={handleFileSelect}
+                ref={fileInputRef}
+                className="visually-hidden-input"
+                tabIndex={-1}
+                disabled={isLoading}
+              />
+            </Button>
 
             {showUrlInput ? (
               <Stack className="url-upload" spacing={1}>
                 <TextField
                   value={moduleUrl}
                   onChange={(e) => setModuleUrl(e.target.value)}
-                  placeholder="Enter asset URL (e.g. .uvtt, .zip, image, or video)"
+                  label="File or module.json URL"
+                  placeholder="https://…"
                   size="small"
                   fullWidth
                   disabled={isLoading}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && moduleUrl && !isLoading) {
+                      void handleFetchUrl();
+                    }
+                  }}
                 />
                 <Stack className="inline-actions" direction="row" spacing={1}>
                   <Button
@@ -3344,12 +3683,11 @@ function App() {
             {manualDownloadUrl && (
               <Box className="options notice-card">
                 <Typography variant="subtitle2" sx={{ mb: 1 }}>
-                  Manual Download Required
+                  Download it first
                 </Typography>
                 <Typography variant="body2" className="notice-text">
-                  The host server rigidly blocked our ability to automatically
-                  fetch this file. Please download it manually to your system
-                  and then upload the resulting file here!
+                  This server doesn't allow direct imports. Download the file,
+                  then choose it above.
                 </Typography>
                 <Button
                   href={manualDownloadUrl}
@@ -3357,68 +3695,46 @@ function App() {
                   rel="noreferrer"
                   variant="contained"
                   fullWidth>
-                  Download File Manually
+                  Download File
                 </Button>
-              </Box>
-            )}
-
-            {selectedFile && (
-              <Box className="selected-file-block">
-                <Typography className="selected-file" variant="body2">
-                  Selected: {selectedFile.name}
-                </Typography>
-                <Typography className="file-info" variant="caption">
-                  {(isFoundryFormat || !hasImage) &&
-                    "No map image found (walls, doors, and lights only)"}
-                </Typography>
-                {selectedWallDataFile && (
-                  <Typography className="file-info" variant="caption">
-                    Walls JSON: {selectedWallDataFile.name}
-                  </Typography>
-                )}
-              </Box>
-            )}
-
-            {selectedRawFiles.length > 0 && (
-              <Box className="selected-file-block">
-                <Typography className="selected-file" variant="body2">
-                  Selected files: {selectedRawFiles.length}
-                </Typography>
-                <Typography className="file-info" variant="caption">
-                  {selectedRawFiles
-                    .slice(0, 3)
-                    .map((file) => file.name)
-                    .join(", ")}
-                  {selectedRawFiles.length > 3 ? "..." : ""}
-                </Typography>
-              </Box>
-            )}
-
-            {selectedPairedImports.length > 0 && (
-              <Box className="selected-file-block">
-                <Typography className="selected-file" variant="body2">
-                  Paired imports: {selectedPairedImports.length}
-                </Typography>
-                <Typography className="file-info" variant="caption">
-                  {selectedPairedImports
-                    .slice(0, 3)
-                    .map((pairedImport) => pairedImport.name)
-                    .join(", ")}
-                  {selectedPairedImports.length > 3 ? "..." : ""}
-                </Typography>
-                <Typography className="file-info" variant="caption">
-                  Media and JSON files are matched by their base filename.
-                </Typography>
               </Box>
             )}
 
             {availableScenes.length > 0 && (
               <Box className="scene-selection section-gap">
-                <Typography variant="subtitle2" sx={{ mb: 1 }}>
-                  {isContextMenuMode || !useMultiSceneSelectionLabel
-                    ? `Select Scene (${availableScenes.length} found)`
-                    : `Select Maps (${selectedScenes.length}/${availableScenes.length})`}
-                </Typography>
+                <Box className="scene-selection-header">
+                  <Typography variant="subtitle2" id="scene-selection-heading">
+                    {isContextMenuMode ? "Choose the scene" : "Choose scenes"}
+                    <span className="scene-selection-count">
+                      {useMultiSceneSelectionLabel
+                        ? `${selectedScenes.length} of ${availableScenes.length} selected`
+                        : `${availableScenes.length} found`}
+                    </span>
+                  </Typography>
+                  {!isContextMenuMode &&
+                    !usesTouchSelectionControls &&
+                    availableScenes.length > 1 && (
+                      <Button
+                        size="small"
+                        variant="text"
+                        sx={{ minWidth: "auto", px: 0.75 }}
+                        onClick={() =>
+                          setSelectedSceneIndices(
+                            selectedSceneIndices.length ===
+                              availableScenes.length
+                              ? [selectedSceneIndex]
+                              : visibleSceneIndicesInDisplayOrder.length > 0 &&
+                                  hasActiveSceneSearch
+                                ? visibleSceneIndicesInDisplayOrder
+                                : availableScenes.map((_, index) => index),
+                          )
+                        }>
+                        {selectedSceneIndices.length === availableScenes.length
+                          ? "Keep one"
+                          : "Select all"}
+                      </Button>
+                    )}
+                </Box>
                 {!isContextMenuMode && availableScenes.length > 1 && (
                   <Typography
                     variant="caption"
@@ -3426,9 +3742,9 @@ function App() {
                     sx={{ mb: 0.5 }}>
                     {usesTouchSelectionControls
                       ? touchMultiSelectMode
-                        ? "Multi-select mode: tap maps to toggle selection."
-                        : "Tap a map to select one. Turn on Multi-select mode to pick several maps."
-                      : "Click to select one map. Hold Shift to select a range. Hold Cmd/Ctrl and click to toggle selection."}
+                        ? "Tap scenes to add or remove them."
+                        : "Tap a scene to pick it. Turn on Multi-select to pick several."
+                      : "Shift-click selects a range. Cmd/Ctrl-click adds or removes a scene."}
                   </Typography>
                 )}
                 {usesTouchSelectionControls && (
@@ -3486,9 +3802,9 @@ function App() {
                   placeholder="Search scenes"
                   className="scene-search-input"
                   sx={{ mb: 1 }}
-                  inputProps={{
+                  slotProps={{ htmlInput: {
                     "aria-label": "Search scenes",
-                  }}
+                  } }}
                 />
                 <div
                   className="scene-folder-scroll"
@@ -3515,7 +3831,8 @@ function App() {
                         aria-expanded={isFolderExpanded(UNGROUPED_FOLDER_ID)}
                         aria-controls="scene-folder-ungrouped">
                         <span
-                          className={`scene-folder-caret${isFolderExpanded(UNGROUPED_FOLDER_ID) ? " expanded" : ""}`}>
+                          className={`scene-folder-caret${isFolderExpanded(UNGROUPED_FOLDER_ID) ? " expanded" : ""}`}
+                          aria-hidden="true">
                           ▸
                         </span>
                         <span className="scene-folder-name">Ungrouped</span>
@@ -3527,7 +3844,11 @@ function App() {
                         <div
                           className="scene-folder-content"
                           id="scene-folder-ungrouped">
-                          <div className="scene-gallery">
+                          <div
+                            className="scene-gallery"
+                            role="listbox"
+                            aria-label="Ungrouped scenes"
+                            aria-multiselectable={!isContextMenuMode}>
                             {filteredGroupedScenes.ungroupedSceneIndices.map(
                               (sceneIndex) => renderSceneCard(sceneIndex),
                             )}
@@ -3630,87 +3951,142 @@ function App() {
                   playsInline
                 />
               ) : (
-                <img src={hoveredSceneThumb.url} alt="Enlarged preview" />
+                <img
+                  src={hoveredSceneThumb.url}
+                  alt={
+                    hoveredSceneThumb.name
+                      ? `Preview of ${hoveredSceneThumb.name}`
+                      : "Scene preview"
+                  }
+                />
               )}
             </div>
           )}
 
-          {shouldShowImportOptionsPanel && (
-            <Box className="options">
-              {!isContextMenuMode && hasQuickImportOptions && (
-                <Typography variant="subtitle2" sx={{ mb: 1 }}>
-                  Import Options
+          {hasLoadedSource && (
+            <Box className="import-summary" aria-labelledby="import-summary-heading">
+              <Typography
+                variant="caption"
+                className="import-summary-heading"
+                id="import-summary-heading">
+                What to import
+              </Typography>
+              <Box className="import-chips">
+                {!isContextMenuMode && hasMapWorkflowSources && (
+                  <ImportToggleChip
+                    label={loadedMapCount > 1 ? `${loadedMapCount} maps` : "Map"}
+                    checked={includeMapImages}
+                    onToggle={setIncludeMapImages}
+                    disabled={isLoading}
+                  />
+                )}
+                {hasWallImportSources && (
+                  <ImportToggleChip
+                    label={wallChipLabel}
+                    checked={includeWallsWithMaps}
+                    onToggle={setIncludeWallsWithMaps}
+                    disabled={isLoading}
+                  />
+                )}
+                {hasLightImportSources && (
+                  <ImportToggleChip
+                    label={
+                      loadedFeatureCounts.lights > 0
+                        ? pluralize(loadedFeatureCounts.lights, "light")
+                        : "Lights"
+                    }
+                    checked={includeImportedLights}
+                    onToggle={setIncludeImportedLights}
+                    disabled={isLoading}
+                  />
+                )}
+                {hasDrawingImportSources && (
+                  <ImportToggleChip
+                    label={
+                      loadedFeatureCounts.drawings > 0
+                        ? pluralize(loadedFeatureCounts.drawings, "drawing")
+                        : "Drawings & text"
+                    }
+                    checked={includeImportedDrawings}
+                    onToggle={setIncludeImportedDrawings}
+                    disabled={isLoading}
+                  />
+                )}
+              </Box>
+              {!isContextMenuMode && !hasMapWorkflowSources && (
+                <Typography variant="caption" className="help-text">
+                  No map image in this file. Open the scene that has the map
+                  and add the walls there, or right-click the map and choose
+                  Import Walls.
                 </Typography>
               )}
+              {nothingEnabledToImport && (
+                <Typography variant="caption" className="help-text">
+                  Turn on at least one item to import.
+                </Typography>
+              )}
+            </Box>
+          )}
+
+          {shouldShowImportOptionsPanel && (
+            <Box className="options">
               <Stack className="compression-options" spacing={1}>
                 {!isContextMenuMode && includeMapImages && hasImage && (
                   <>
                     <FormControl fullWidth size="small">
                       <InputLabel id="compression-mode-label">
-                        Compression Mode
+                        Your Owlbear plan
                       </InputLabel>
                       <Select
                         labelId="compression-mode-label"
-                        label="Compression Mode"
+                        label="Your Owlbear plan"
                         value={compressionMode}
-                        onChange={(e) =>
-                          setCompressionMode(e.target.value as CompressionMode)
-                        }
+                        onChange={(e) => {
+                          const nextMode = e.target.value as CompressionMode;
+                          setCompressionMode(nextMode);
+                          storeCompressionMode(nextMode);
+                        }}
                         disabled={isLoading}>
-                        <MenuItem value="none">No Compression</MenuItem>
                         <MenuItem
                           value="standard"
                           disabled={videoCompressionBlocked}>
                           {selectedInputIsVideo
-                            ? "Nestling (Max 50MB)"
-                            : "Nestling / Fledgeling (Max 25MB)"}
+                            ? "Nestling · fit to 50 MB"
+                            : "Nestling or Fledgling · fit to 25 MB"}
                         </MenuItem>
                         <MenuItem
                           value="high"
                           disabled={videoCompressionBlocked}>
                           {selectedInputIsVideo
-                            ? "Fledgeling / Bestling (Max 100MB)"
-                            : "Bestling Tier (Max 50MB)"}
+                            ? "Fledgling or Bestling · fit to 100 MB"
+                            : "Bestling · fit to 50 MB"}
                         </MenuItem>
+                        <MenuItem value="none">Don't compress</MenuItem>
                       </Select>
+                      <FormHelperText sx={{ mx: 0.5 }}>
+                        {videoCompressionBlocked && videoCompressionSupportMessage
+                          ? videoCompressionSupportMessage
+                          : compressionMode === "none"
+                            ? "Uploads the original. Owlbear rejects files over your plan's limit."
+                            : "Files are only compressed as much as your plan's limit requires."}
+                      </FormHelperText>
                     </FormControl>
-
-                    {videoCompressionBlocked &&
-                      videoCompressionSupportMessage && (
-                        <Typography
-                          variant="caption"
-                          className="help-text"
-                          color="warning.main">
-                          {videoCompressionSupportMessage}
-                        </Typography>
-                      )}
-
-                    <Box className="compression-info">
-                      {compressionMode === "none" && (
-                        <Typography variant="body2">
-                          Uploads the original file without modification. The
-                          upload will fail if it exceeds your account's file
-                          size limit.
-                        </Typography>
-                      )}
-
-                      {compressionMode === "standard" && (
-                        <Typography variant="body2">
-                          {selectedInputIsVideo
-                            ? "Compresses the video to a maximum of 50MB to fit Nestling account limits."
-                            : "Compresses the image to a maximum of 25MB to fit Nestling and Fledgeling account limits."}
-                        </Typography>
-                      )}
-
-                      {compressionMode === "high" && (
-                        <Typography variant="body2">
-                          {selectedInputIsVideo
-                            ? "Compresses the video to a maximum of 100MB to fit Fledgeling and Bestling account limits."
-                            : "Compresses the image to a maximum of 50MB to fit Bestling account limits."}
-                        </Typography>
-                      )}
-                    </Box>
                   </>
+                )}
+
+                {usesEditableSceneName && (
+                  <TextField
+                    label="New scene name"
+                    value={multiSceneName}
+                    onChange={(e) => {
+                      setMultiSceneName(e.target.value);
+                      setMultiSceneNameEdited(true);
+                    }}
+                    helperText={`All ${pluralize(loadedMapCount, "map")} go into this one scene.`}
+                    size="small"
+                    fullWidth
+                    disabled={isLoading}
+                  />
                 )}
 
                 <Button
@@ -3720,6 +4096,7 @@ function App() {
                   disabled={isLoading}
                   variant="text"
                   size="small"
+                  aria-expanded={showAdvancedOptions}
                   sx={{ alignSelf: "flex-start", px: 0.5 }}>
                   {showAdvancedOptions
                     ? "Hide advanced settings"
@@ -3728,85 +4105,6 @@ function App() {
 
                 {showAdvancedOptions && (
                   <Stack className="advanced-video-options" spacing={1}>
-                    {(hasMapWorkflowSources ||
-                      hasWallImportSources ||
-                      hasDrawingImportSources ||
-                      hasLightImportSources) && (
-                      <Box className="advanced-option-group">
-                        <Typography
-                          variant="caption"
-                          className="advanced-option-group-heading">
-                          Import content
-                        </Typography>
-                        <Box className="import-options-grid">
-                          {!isContextMenuMode && hasMapWorkflowSources && (
-                            <FormControlLabel
-                              className="import-option-toggle"
-                              control={
-                                <Checkbox
-                                  size="small"
-                                  checked={includeMapImages}
-                                  onChange={(e) =>
-                                    setIncludeMapImages(e.target.checked)
-                                  }
-                                  disabled={isLoading}
-                                />
-                              }
-                              label="Map image"
-                            />
-                          )}
-                          {hasWallImportSources && (
-                            <FormControlLabel
-                              className="import-option-toggle"
-                              control={
-                                <Checkbox
-                                  size="small"
-                                  checked={includeWallsWithMaps}
-                                  onChange={(e) =>
-                                    setIncludeWallsWithMaps(e.target.checked)
-                                  }
-                                  disabled={isLoading}
-                                />
-                              }
-                              label="Walls & doors"
-                            />
-                          )}
-                          {hasDrawingImportSources && (
-                            <FormControlLabel
-                              className="import-option-toggle"
-                              control={
-                                <Checkbox
-                                  size="small"
-                                  checked={includeImportedDrawings}
-                                  onChange={(e) =>
-                                    setIncludeImportedDrawings(e.target.checked)
-                                  }
-                                  disabled={isLoading}
-                                />
-                              }
-                              label="Drawings & text"
-                            />
-                          )}
-                          {hasLightImportSources && (
-                            <FormControlLabel
-                              className="import-option-toggle"
-                              control={
-                                <Checkbox
-                                  size="small"
-                                  checked={includeImportedLights}
-                                  onChange={(e) =>
-                                    setIncludeImportedLights(e.target.checked)
-                                  }
-                                  disabled={isLoading}
-                                />
-                              }
-                              label="Lights"
-                            />
-                          )}
-                        </Box>
-                      </Box>
-                    )}
-
                     {isContextMenuMode && contextHasMultiMapScene && (
                       <Box className="advanced-option-group">
                         <Typography
@@ -3860,26 +4158,14 @@ function App() {
                             Map setup
                           </Typography>
                           <Stack spacing={0.8}>
-                            {shouldUseMultiMapSceneCreation && (
-                              <TextField
-                                label="New Scene Name"
-                                value={multiSceneName}
-                                onChange={(e) =>
-                                  setMultiSceneName(e.target.value)
-                                }
-                                size="small"
-                                fullWidth
-                                disabled={isLoading}
-                              />
-                            )}
                             {shouldShowPlacementControl && (
                               <FormControl fullWidth size="small">
                                 <InputLabel id="placement-mode-label">
-                                  Map Placement
+                                  When adding to the current scene
                                 </InputLabel>
                                 <Select
                                   labelId="placement-mode-label"
-                                  label="Map Placement"
+                                  label="When adding to the current scene"
                                   value={mapPlacementMode}
                                   onChange={(e) =>
                                     setMapPlacementMode(
@@ -3934,7 +4220,7 @@ function App() {
                                   onChange={(e) =>
                                     setLayoutSpacing(e.target.value)
                                   }
-                                  inputProps={{ min: 0, step: 1 }}
+                                  slotProps={{ htmlInput: { min: 0, step: 1 } }}
                                   placeholder="One grid size"
                                   helperText="Minimum free space between maps. Leave empty to default to one grid square."
                                   size="small"
@@ -3961,7 +4247,7 @@ function App() {
                                   onChange={(e) =>
                                     setLayoutScalePercent(e.target.value)
                                   }
-                                  inputProps={{ min: 10, step: 5 }}
+                                  slotProps={{ htmlInput: { min: 10, step: 5 } }}
                                   size="small"
                                   fullWidth
                                   disabled={isLoading}
@@ -4086,7 +4372,7 @@ function App() {
                           <TextField
                             type="number"
                             label="Max resolution (optional)"
-                            inputProps={{ min: 0, step: 1 }}
+                            slotProps={{ htmlInput: { min: 0, step: 1 } }}
                             value={maxResolutionDimension}
                             onChange={(e) =>
                               setMaxResolutionDimension(e.target.value)
@@ -4231,7 +4517,7 @@ function App() {
           )}
 
           {uploadProgress !== null && (
-            <Box className="compression-progress">
+            <Box className="compression-progress" role="status">
               {mapFileProgress && mapFileProgress.totalFiles > 1 && (
                 <Typography
                   className="compression-progress-label"
@@ -4249,8 +4535,14 @@ function App() {
               <LinearProgress
                 variant={selectedInputIsVideo ? "determinate" : "indeterminate"}
                 value={selectedInputIsVideo ? uploadProgress : undefined}
+                aria-label={compressionStage ?? "Compressing"}
                 sx={{ height: 6, borderRadius: 999 }}
               />
+              {mapPickerHint && (
+                <Typography variant="caption" className="help-text">
+                  {mapPickerHint}
+                </Typography>
+              )}
               <Button
                 variant="outlined"
                 size="small"
@@ -4268,90 +4560,102 @@ function App() {
             includeMapImages &&
             hasMapWorkflowSources &&
             uploadProgress === null && (
-              <Box
-                sx={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "flex-end",
-                  flexWrap: "wrap",
-                  gap: 0.5,
-                  mb: 0.5,
-                }}>
-                <Button
-                  variant="text"
-                  size="small"
-                  sx={{ minWidth: "auto", px: 1 }}
-                  onClick={() =>
-                    runMapWorkflowFromSelectionState({
-                      forceSelectionPrompt: true,
-                    })
-                  }
-                  disabled={isLoading || !mapSelectionToken}>
-                  Re-select
-                </Button>
-                <Button
-                  variant="text"
-                  size="small"
-                  sx={{ minWidth: "auto", px: 1 }}
-                  onClick={() =>
-                    runMapWorkflowFromSelectionState({
-                      resetSelectionCache: true,
-                    })
-                  }
-                  disabled={
-                    isLoading ||
-                    selectedSourceCount === 0 ||
-                    (availableScenes.length > 0 && !selectedSceneHasMap)
-                  }>
-                  Re-upload
-                </Button>
-                <Button
-                  variant="text"
-                  color="error"
-                  size="small"
-                  sx={{ minWidth: "auto", px: 1 }}
-                  onClick={resetMapWorkflowState}
-                  disabled={isLoading}>
-                  Clear
-                </Button>
+              <Box className="reupload-row">
+                <Typography variant="caption" className="help-text">
+                  These maps are already uploaded.
+                </Typography>
+                <Box className="reupload-actions">
+                  <Button
+                    variant="text"
+                    size="small"
+                    sx={{ minWidth: "auto", px: 1 }}
+                    onClick={() =>
+                      runMapWorkflowFromSelectionState({
+                        forceSelectionPrompt: true,
+                      })
+                    }
+                    disabled={isLoading || !mapSelectionToken}>
+                    Pick again
+                  </Button>
+                  <Button
+                    variant="text"
+                    size="small"
+                    sx={{ minWidth: "auto", px: 1 }}
+                    onClick={() =>
+                      runMapWorkflowFromSelectionState({
+                        resetSelectionCache: true,
+                      })
+                    }
+                    disabled={
+                      isLoading ||
+                      selectedSourceCount === 0 ||
+                      (availableScenes.length > 0 && !selectedSceneHasMap)
+                    }>
+                    Upload again
+                  </Button>
+                  <Button
+                    variant="text"
+                    color="inherit"
+                    size="small"
+                    sx={{ minWidth: "auto", px: 1 }}
+                    onClick={resetMapWorkflowState}
+                    disabled={isLoading}>
+                    Forget
+                  </Button>
+                </Box>
               </Box>
             )}
 
+          {isLoading && uploadProgress === null && (
+            <Box className="busy-status" role="status">
+              <Typography
+                className="compression-progress-label"
+                variant="caption">
+                {busyLabel ?? "Preparing…"}
+              </Typography>
+              <LinearProgress
+                aria-label={busyLabel ?? "Preparing"}
+                sx={{ height: 4, borderRadius: 999 }}
+              />
+              {busyLabel !== UPLOADING_BUSY_LABEL &&
+                busyLabel !== ADDING_BUSY_LABEL && (
+                  <Button
+                    variant="text"
+                    color="inherit"
+                    size="small"
+                    sx={{ alignSelf: "flex-start", px: 0.5 }}
+                    onClick={() => {
+                      cancelFileLoad();
+                      compressionAbortRef.current?.abort();
+                      setUploadProgress(null);
+                      setCompressionStage(null);
+                    }}>
+                    Cancel
+                  </Button>
+                )}
+            </Box>
+          )}
+
+          {hasLoadedSource && (
           <Stack
             className="actions"
             direction={{ xs: "column", sm: "row" }}
             spacing={1}>
-            {!isContextMenuMode && uploadProgress === null && (
+            {!isContextMenuMode && uploadProgress === null && canCreateNewScene && (
               <Button
                 onClick={handleCreateSceneDestination}
                 variant="contained"
-                disabled={
-                  isLoading || uploadProgress !== null || !canCreateNewScene
-                }>
-                {pendingMapSelection?.action === "multi-scene"
-                  ? "Continue Create New Scene"
-                  : "Create New Scene"}
+                disabled={isLoading}>
+                {createSceneButtonLabel}
               </Button>
             )}
 
             {!isContextMenuMode && uploadProgress === null && (
               <Button
                 onClick={handleImportToCurrentScene}
-                variant="outlined"
-                disabled={
-                  isLoading ||
-                  uploadProgress !== null ||
-                  !canImportToCurrentScene
-                }>
-                {uploadProgress !== null
-                  ? `Compressing… ${uploadProgress}%`
-                  : isLoading
-                    ? "Uploading..."
-                    : pendingMapSelection?.action === "add-current" &&
-                        includeMapImages &&
-                        wantsMapImport
-                      ? "Continue Import to Current Scene"
-                      : "Import to Current Scene"}
+                variant={canCreateNewScene ? "outlined" : "contained"}
+                disabled={isLoading || !canImportToCurrentScene}>
+                {importToCurrentButtonLabel}
               </Button>
             )}
 
@@ -4373,9 +4677,7 @@ function App() {
                     (availableScenes.length > 0 &&
                       !selectedSceneHasEnabledFogData)
                   }>
-                  {isLoading
-                    ? "Uploading..."
-                    : !!contextFoundryPlan &&
+                  {!!contextFoundryPlan &&
                         contextFoundryPlan.maps.length > 0 &&
                         !contextAnchorMapId
                       ? "Re-open From Target Map"
@@ -4405,26 +4707,15 @@ function App() {
                         : contextHasMultiMapScene &&
                             contextMultiMapImportMode === "full-rooted"
                           ? "Import Entire Scene"
-                        : "Import to Selected Map"}
+                        : contextAnchorMapName
+                          ? `Add to ${contextAnchorMapName}`
+                          : "Add to Selected Map"}
                 </Button>
               </>
             )}
 
-            {isLoading && uploadProgress === null && (
-              <Button
-                variant="text"
-                color="error"
-                size="small"
-                onClick={() => {
-                  compressionAbortRef.current?.abort();
-                  setIsLoading(false);
-                  setUploadProgress(null);
-                  setCompressionStage(null);
-                }}>
-                Cancel
-              </Button>
-            )}
           </Stack>
+          )}
         </>
       )}
     </Box>
