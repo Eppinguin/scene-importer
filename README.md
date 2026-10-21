@@ -107,6 +107,8 @@ When importing video maps, you can adjust the following settings to control how 
 
 The extension can be installed from https://scene-importer.pages.dev/manifest.json
 
+See the [Changelog](https://github.com/Eppinguin/scene-importer/blob/main/CHANGELOG.md) for what changed in each version.
+
 ## Development
 
 1. Clone the repository

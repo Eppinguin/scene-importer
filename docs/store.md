@@ -88,6 +88,10 @@ _Advanced video compression settings (such as format selection, audio removal, a
 
 The map featured in the header image and demonstration GIFs are from [mbround18's VTT Maps repository](https://github.com/mbround18/vtt-maps?tab=readme-ov-file) and is available under the [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/) license.
 
+## Release Notes
+
+See the [Changelog](https://github.com/Eppinguin/scene-importer/blob/main/CHANGELOG.md) for what changed in each version.
+
 ## Support
 
 For questions, bug reports, or feature requests, please visit the [GitHub repository issues page](https://github.com/Eppinguin/scene-importer/issues).
