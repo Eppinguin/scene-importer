@@ -15,22 +15,22 @@
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.1",
     "@fontsource/roboto": "^5.3.0",
-    "@mui/material": "^9.2.0",
+    "@mui/material": "^9.5.0",
     "@owlbear-rodeo/sdk": "^3.1.0",
-    "jszip": "^3.10.1",
-    "mediabunny": "^1.51.0",
-    "react": "^19.2.8",
-    "react-dom": "^19.2.8",
+    "jszip": "^3.10.2",
+    "mediabunny": "^1.61.6",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "snappyjs": "^0.7.0"
   },
   "packageManager": "pnpm@11.17.0",
   "devDependencies": {
-    "@types/react": "^19.2.17",
-    "@types/react-dom": "^19.2.3",
-    "@vitejs/plugin-react": "^6.0.4",
-    "globals": "^17.8.0",
-    "oxlint": "^1.75.0",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.2",
+    "globals": "^17.13.0",
+    "oxlint": "^1.89.0",
     "typescript": "~7.0.2",
-    "vite": "^8.1.5"
+    "vite": "^8.3.4"
   }
 }
