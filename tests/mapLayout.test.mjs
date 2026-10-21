@@ -5,10 +5,7 @@ import { groupIndexesByKey, layoutMapGroups } from "../src/mapLayout.ts";
 const GRID = 150;
 
 const overlaps = (a, b) =>
-  a.x < b.x + b.width &&
-  b.x < a.x + a.width &&
-  a.y < b.y + b.height &&
-  b.y < a.y + a.height;
+  a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 
 test("maps from different scenes with the same placement do not overlap", () => {
   const entries = [
@@ -84,8 +81,9 @@ test("STACK keeps every scene at the origin with its own layer offsets", () => {
 });
 
 test("groupIndexesByKey splits maps into one group per source scene", () => {
-  assert.deepEqual(
-    groupIndexesByKey(["scene-a", "scene-b", "scene-a", undefined, "scene-b"]),
-    [[0, 2], [1, 4], [3]],
-  );
+  assert.deepEqual(groupIndexesByKey(["scene-a", "scene-b", "scene-a", undefined, "scene-b"]), [
+    [0, 2],
+    [1, 4],
+    [3],
+  ]);
 });

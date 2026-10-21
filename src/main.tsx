@@ -30,8 +30,7 @@ createRoot(document.getElementById("root")!).render(
 // }
 
 OBR.onReady(() => {
-  const isContextMenuMode =
-    new URLSearchParams(window.location.search).get("context") === "true";
+  const isContextMenuMode = new URLSearchParams(window.location.search).get("context") === "true";
   if (!isContextMenuMode) {
     setupContextMenu();
   }

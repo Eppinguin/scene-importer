@@ -22,12 +22,6 @@ test("background placement includes scene padding, like tiles and walls", () => 
   });
 
   assert.equal(background.kind, "background");
-  assert.deepEqual(
-    { x: background.placement.x, y: background.placement.y },
-    { x: 800, y: 500 },
-  );
-  assert.deepEqual(
-    { x: tile.placement.x, y: tile.placement.y },
-    { x: 1000, y: 600 },
-  );
+  assert.deepEqual({ x: background.placement.x, y: background.placement.y }, { x: 800, y: 500 });
+  assert.deepEqual({ x: tile.placement.x, y: tile.placement.y }, { x: 1000, y: 600 });
 });

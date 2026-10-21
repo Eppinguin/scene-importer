@@ -70,10 +70,7 @@ import {
   type FoundryGroupedFolderNode,
   type FoundrySceneGroupingItem,
 } from "./foundrySceneGrouping";
-import {
-  buildFoundryScenePlan,
-  type FoundryLogicalMap,
-} from "./foundryScenePlan";
+import { buildFoundryScenePlan, type FoundryLogicalMap } from "./foundryScenePlan";
 import type { FoundryMapIdentity } from "./foundryMapMetadata";
 import type { FoundryVTTData, VTTMapData } from "./vttTypes";
 
@@ -174,20 +171,14 @@ const getSceneMapImagePaths = (sceneData: SceneData): string[] => {
   return getFoundrySceneMapImagePaths(sceneData);
 };
 
-const getSceneMapSources = (
-  sceneData: SceneData,
-): ReturnType<typeof getFoundrySceneMapSources> => {
+const getSceneMapSources = (sceneData: SceneData): ReturnType<typeof getFoundrySceneMapSources> => {
   if (!isFoundryVTTData(sceneData)) {
     return [];
   }
   return getFoundrySceneMapSources(sceneData);
 };
 
-const buildFoundryMapSourceKey = (
-  scene: SceneInfo,
-  mapPath: string,
-  index: number,
-): string => {
+const buildFoundryMapSourceKey = (scene: SceneInfo, mapPath: string, index: number): string => {
   const sceneId =
     typeof scene.data._id === "string" && scene.data._id.trim().length > 0
       ? scene.data._id.trim()
@@ -216,9 +207,7 @@ const getSceneFolderId = (sceneData: SceneData): string | null => {
 
 const getSceneSortOrder = (sceneData: SceneData): number => {
   const sortValue = sceneData.sort;
-  return typeof sortValue === "number" && Number.isFinite(sortValue)
-    ? sortValue
-    : 0;
+  return typeof sortValue === "number" && Number.isFinite(sortValue) ? sortValue : 0;
 };
 
 const sceneHasWallsOrDoors = (sceneData: SceneData): boolean => {
@@ -228,10 +217,8 @@ const sceneHasWallsOrDoors = (sceneData: SceneData): boolean => {
 
   const vttData = sceneData as Partial<VTTMapData>;
   return (
-    (Array.isArray(vttData.line_of_sight) &&
-      vttData.line_of_sight.length > 0) ||
-    (Array.isArray(vttData.objects_line_of_sight) &&
-      vttData.objects_line_of_sight.length > 0) ||
+    (Array.isArray(vttData.line_of_sight) && vttData.line_of_sight.length > 0) ||
+    (Array.isArray(vttData.objects_line_of_sight) && vttData.objects_line_of_sight.length > 0) ||
     (Array.isArray(vttData.portals) && vttData.portals.length > 0)
   );
 };
@@ -274,18 +261,14 @@ const wallDataHasDrawings = (wallData: CompanionWallData | null): boolean => {
   return Array.isArray(wallData.drawings) && wallData.drawings.length > 0;
 };
 
-const wallDataHasWallsOrDoors = (
-  wallData: CompanionWallData | null,
-): boolean => {
+const wallDataHasWallsOrDoors = (wallData: CompanionWallData | null): boolean => {
   if (!wallData) return false;
   if (isFoundryVTTData(wallData)) {
     return Array.isArray(wallData.walls) && wallData.walls.length > 0;
   }
   return (
-    (Array.isArray(wallData.line_of_sight) &&
-      wallData.line_of_sight.length > 0) ||
-    (Array.isArray(wallData.objects_line_of_sight) &&
-      wallData.objects_line_of_sight.length > 0) ||
+    (Array.isArray(wallData.line_of_sight) && wallData.line_of_sight.length > 0) ||
+    (Array.isArray(wallData.objects_line_of_sight) && wallData.objects_line_of_sight.length > 0) ||
     (Array.isArray(wallData.portals) && wallData.portals.length > 0)
   );
 };
@@ -304,8 +287,7 @@ const EMPTY_FEATURE_COUNTS: FeatureCounts = {
   drawings: 0,
 };
 
-const arrayLength = (value: unknown): number =>
-  Array.isArray(value) ? value.length : 0;
+const arrayLength = (value: unknown): number => (Array.isArray(value) ? value.length : 0);
 
 const countSceneFeatures = (data: unknown): FeatureCounts => {
   if (!data || typeof data !== "object") return EMPTY_FEATURE_COUNTS;
@@ -321,9 +303,7 @@ const countSceneFeatures = (data: unknown): FeatureCounts => {
   }
   const vttData = data as Partial<VTTMapData>;
   return {
-    walls:
-      arrayLength(vttData.line_of_sight) +
-      arrayLength(vttData.objects_line_of_sight),
+    walls: arrayLength(vttData.line_of_sight) + arrayLength(vttData.objects_line_of_sight),
     doors: arrayLength(vttData.portals),
     lights: arrayLength(vttData.lights),
     drawings: arrayLength(vttData.drawings),
@@ -396,9 +376,7 @@ type VideoReadabilityProbe = {
   height: number;
 };
 
-const probeBrowserVideoReadability = async (
-  blob: Blob,
-): Promise<VideoReadabilityProbe> => {
+const probeBrowserVideoReadability = async (blob: Blob): Promise<VideoReadabilityProbe> => {
   if (typeof document === "undefined") {
     return { readable: false, width: 0, height: 0 };
   }
@@ -441,10 +419,7 @@ const probeBrowserVideoReadability = async (
 
     video.onerror = () => finish({ readable: false, width: 0, height: 0 });
 
-    timeoutId = window.setTimeout(
-      () => finish({ readable: false, width: 0, height: 0 }),
-      7000,
-    );
+    timeoutId = window.setTimeout(() => finish({ readable: false, width: 0, height: 0 }), 7000);
     video.src = objectUrl;
   });
 };
@@ -502,33 +477,22 @@ function App() {
   const contextAnchorMapId = queryParams.get("anchorMapId")?.trim() || "";
   const contextAnchorMapName = queryParams.get("anchorMapName")?.trim() || "";
   const contextAnchorSceneId = queryParams.get("anchorSceneId")?.trim() || "";
-  const contextAnchorLogicalMapId =
-    queryParams.get("anchorLogicalMapId")?.trim() || "";
+  const contextAnchorLogicalMapId = queryParams.get("anchorLogicalMapId")?.trim() || "";
   const contextAnchorLayerId = queryParams.get("anchorLayerId")?.trim() || "";
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [selectedWallData, setSelectedWallData] =
-    useState<CompanionWallData | null>(null);
+  const [selectedWallData, setSelectedWallData] = useState<CompanionWallData | null>(null);
   const [selectedRawFiles, setSelectedRawFiles] = useState<File[]>([]);
-  const [selectedPairedImports, setSelectedPairedImports] = useState<
-    PairedImportSelection[]
-  >([]);
+  const [selectedPairedImports, setSelectedPairedImports] = useState<PairedImportSelection[]>([]);
   const [moduleUrl, setModuleUrl] = useState("");
   const [zipObject, setZipObject] = useState<JSZip | null>(null);
   const [availableScenes, setAvailableScenes] = useState<SceneInfo[]>([]);
-  const [availableSceneFolders, setAvailableSceneFolders] = useState<
-    FoundryFolderMeta[]
-  >([]);
+  const [availableSceneFolders, setAvailableSceneFolders] = useState<FoundryFolderMeta[]>([]);
   const [selectedSceneIndex, setSelectedSceneIndex] = useState(0);
-  const [selectedSceneIndices, setSelectedSceneIndices] = useState<number[]>(
-    [],
-  );
+  const [selectedSceneIndices, setSelectedSceneIndices] = useState<number[]>([]);
   const [sceneSearchQuery, setSceneSearchQuery] = useState("");
-  const [expandedFolderIds, setExpandedFolderIds] = useState<
-    Record<string, boolean>
-  >({});
+  const [expandedFolderIds, setExpandedFolderIds] = useState<Record<string, boolean>>({});
   const [layoutMode, setLayoutMode] = useState<MapLayoutMode>("GRID");
-  const [mapPlacementMode, setMapPlacementMode] =
-    useState<MapPlacementMode>("RIGHT");
+  const [mapPlacementMode, setMapPlacementMode] = useState<MapPlacementMode>("RIGHT");
   const [layoutSpacing, setLayoutSpacing] = useState("");
   const [snapToGrid, setSnapToGrid] = useState(true);
   const [layoutScalePercent, setLayoutScalePercent] = useState("100");
@@ -540,9 +504,7 @@ function App() {
     "AUTO" | "PRIMARY" | "SECONDARY" | "AUXILIARY"
   >("AUTO");
   const [useSoftEdgesForLights, setUseSoftEdgesForLights] = useState(true);
-  const [lightShadowDetail, setLightShadowDetail] = useState<
-    "fast" | "obr-default"
-  >("fast");
+  const [lightShadowDetail, setLightShadowDetail] = useState<"fast" | "obr-default">("fast");
   const [lockImportedMaps, setLockImportedMaps] = useState(true);
   const [showAdvancedOptions, setShowAdvancedOptions] = useState(false);
   const [multiSceneName, setMultiSceneName] = useState("Multi Map Scene");
@@ -553,9 +515,7 @@ function App() {
     token: string;
     action: PendingMapSelectionAction;
   } | null>(null);
-  const [mapSelectionToken, setMapSelectionToken] = useState<string | null>(
-    null,
-  );
+  const [mapSelectionToken, setMapSelectionToken] = useState<string | null>(null);
   const [lastMapWorkflowAction, setLastMapWorkflowAction] =
     useState<PendingMapSelectionAction | null>(null);
 
@@ -567,13 +527,10 @@ function App() {
   const [canHoverPreview, setCanHoverPreview] = useState(false);
   const [touchMultiSelectMode, setTouchMultiSelectMode] = useState(false);
   const [showUrlInput, setShowUrlInput] = useState(false);
-  const [manualDownloadUrl, setManualDownloadUrl] = useState<string | null>(
-    null,
-  );
+  const [manualDownloadUrl, setManualDownloadUrl] = useState<string | null>(null);
 
   const [hasImage, setHasImage] = useState(false);
-  const [selectedFileHasWallsOrDoors, setSelectedFileHasWallsOrDoors] =
-    useState(false);
+  const [selectedFileHasWallsOrDoors, setSelectedFileHasWallsOrDoors] = useState(false);
   const [selectedFileHasDrawings, setSelectedFileHasDrawings] = useState(false);
   const [selectedFileHasLights, setSelectedFileHasLights] = useState(false);
   const [selectedFileFeatureCounts, setSelectedFileFeatureCounts] =
@@ -581,34 +538,28 @@ function App() {
   const [zipSourceName, setZipSourceName] = useState<string | null>(null);
   const [busyLabel, setBusyLabel] = useState<string | null>(null);
   const [multiSceneNameEdited, setMultiSceneNameEdited] = useState(false);
-  const [multiSceneMode, setMultiSceneMode] = useState<"combine" | "separate">(
-    "combine",
-  );
+  const [multiSceneMode, setMultiSceneMode] = useState<"combine" | "separate">("combine");
   const [selectionReview, setSelectionReview] = useState<{
     review: MapSelectionReview;
     resolve: (decision: MapSelectionDecision) => void;
   } | null>(null);
   const [includeExtraPicks, setIncludeExtraPicks] = useState(false);
-  const [compressionMode, setCompressionMode] = useState<CompressionMode>(
-    readStoredCompressionMode,
-  );
-  const [preferredVideoCodec, setPreferredVideoCodec] =
-    useState<VideoCodecPreference>("auto");
+  const [compressionMode, setCompressionMode] =
+    useState<CompressionMode>(readStoredCompressionMode);
+  const [preferredVideoCodec, setPreferredVideoCodec] = useState<VideoCodecPreference>("auto");
   const [browserCodecAvailability, setBrowserCodecAvailability] =
     useState<BrowserVideoCodecAvailability | null>(null);
   const [removeVideoAudio, setRemoveVideoAudio] = useState(false);
   const [forceVideoTranscode, setForceVideoTranscode] = useState(false);
-  const [maxResolutionDimension, setMaxResolutionDimension] =
-    useState<string>("");
-  const [isVideoCompressionSupported, setIsVideoCompressionSupported] =
-    useState(true);
-  const [videoCompressionSupportMessage, setVideoCompressionSupportMessage] =
-    useState<string | null>(null);
+  const [maxResolutionDimension, setMaxResolutionDimension] = useState<string>("");
+  const [isVideoCompressionSupported, setIsVideoCompressionSupported] = useState(true);
+  const [videoCompressionSupportMessage, setVideoCompressionSupportMessage] = useState<
+    string | null
+  >(null);
 
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [compressionStage, setCompressionStage] = useState<string | null>(null);
-  const [mapFileProgress, setMapFileProgress] =
-    useState<MapFileProgress | null>(null);
+  const [mapFileProgress, setMapFileProgress] = useState<MapFileProgress | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [theme, setTheme] = useState<Theme | null>(null);
   const [isGM, setIsGM] = useState(false);
@@ -673,15 +624,10 @@ function App() {
   const selectedScenes = selectedSceneIndexes
     .map((idx) => availableScenes[idx])
     .filter((scene): scene is SceneInfo => !!scene);
-  const selectedContextScene = isContextMenuMode
-    ? availableScenes[selectedSceneIndex]
-    : undefined;
+  const selectedContextScene = isContextMenuMode ? availableScenes[selectedSceneIndex] : undefined;
   const contextFoundrySceneData = useMemo(() => {
     if (!isContextMenuMode) return null;
-    if (
-      selectedContextScene &&
-      isFoundryVTTData(selectedContextScene.data)
-    ) {
+    if (selectedContextScene && isFoundryVTTData(selectedContextScene.data)) {
       return selectedContextScene.data;
     }
     return isFoundryVTTData(selectedWallData) ? selectedWallData : null;
@@ -695,18 +641,14 @@ function App() {
     const normalizedAnchorName = normalizeAnchorMatchName(contextAnchorMapName);
     return maps.map((map) => {
       const normalizedLabel = normalizeAnchorMatchName(map.label);
-      const normalizedTerms = map.matchTerms
-        .map(normalizeAnchorMatchName)
-        .filter(Boolean);
+      const normalizedTerms = map.matchTerms.map(normalizeAnchorMatchName).filter(Boolean);
       let matchScore = 0;
       if (normalizedAnchorName) {
         if (normalizedLabel === normalizedAnchorName) matchScore = 5;
         else if (normalizedTerms.includes(normalizedAnchorName)) matchScore = 4;
         else if (
           normalizedTerms.some(
-            (term) =>
-              term.includes(normalizedAnchorName) ||
-              normalizedAnchorName.includes(term),
+            (term) => term.includes(normalizedAnchorName) || normalizedAnchorName.includes(term),
           )
         ) {
           matchScore = 2;
@@ -727,9 +669,7 @@ function App() {
   const contextAnchorLayerMatch = useMemo(() => {
     if (!contextAnchorLayerId) return undefined;
     for (const option of contextLogicalMapOptions) {
-      const layer = option.map.layers.find(
-        (candidate) => candidate.id === contextAnchorLayerId,
-      );
+      const layer = option.map.layers.find((candidate) => candidate.id === contextAnchorLayerId);
       if (layer) return { logicalMapId: option.id, layer };
     }
     return undefined;
@@ -739,9 +679,7 @@ function App() {
     if (
       contextFoundryPlan &&
       contextAnchorSceneId === contextFoundryPlan.sceneId &&
-      contextLogicalMapOptions.some(
-        (option) => option.id === contextAnchorLogicalMapId,
-      )
+      contextLogicalMapOptions.some((option) => option.id === contextAnchorLogicalMapId)
     ) {
       return contextAnchorLogicalMapId;
     }
@@ -749,9 +687,7 @@ function App() {
     if (contextLogicalMapOptions.length === 1) {
       return contextLogicalMapOptions[0].id;
     }
-    const highestScore = Math.max(
-      ...contextLogicalMapOptions.map((option) => option.matchScore),
-    );
+    const highestScore = Math.max(...contextLogicalMapOptions.map((option) => option.matchScore));
     if (highestScore <= 0) return "";
     const bestMatches = contextLogicalMapOptions.filter(
       (option) => option.matchScore === highestScore,
@@ -764,14 +700,14 @@ function App() {
     contextFoundryPlan,
     contextLogicalMapOptions,
   ]);
-  const resolvedContextLogicalMapId =
-    contextLogicalMapOptions.some((option) => option.id === contextLogicalMapId)
-      ? contextLogicalMapId
-      : contextRecommendedLogicalMapId;
-  const resolvedContextLogicalMap: FoundryLogicalMap | undefined =
-    contextLogicalMapOptions.find(
-      (option) => option.id === resolvedContextLogicalMapId,
-    )?.map;
+  const resolvedContextLogicalMapId = contextLogicalMapOptions.some(
+    (option) => option.id === contextLogicalMapId,
+  )
+    ? contextLogicalMapId
+    : contextRecommendedLogicalMapId;
+  const resolvedContextLogicalMap: FoundryLogicalMap | undefined = contextLogicalMapOptions.find(
+    (option) => option.id === resolvedContextLogicalMapId,
+  )?.map;
   const resolvedContextAnchorLayer = useMemo(() => {
     if (!resolvedContextLogicalMap) return undefined;
     if (
@@ -810,10 +746,8 @@ function App() {
     contextFoundryPlan,
     resolvedContextLogicalMap,
   ]);
-  const contextHasMultiMapScene =
-    isContextMenuMode && contextLogicalMapOptions.length > 1;
-  const contextNeedsLogicalMapChoice =
-    contextHasMultiMapScene && !resolvedContextLogicalMapId;
+  const contextHasMultiMapScene = isContextMenuMode && contextLogicalMapOptions.length > 1;
+  const contextNeedsLogicalMapChoice = contextHasMultiMapScene && !resolvedContextLogicalMapId;
   const sceneGroupingItems = useMemo<FoundrySceneGroupingItem[]>(
     () =>
       availableScenes.map((scene, index) => ({
@@ -832,13 +766,11 @@ function App() {
     [sceneGroupingItems],
   );
   const foundryFolderTree = useMemo(
-    () =>
-      buildFolderTree(availableSceneFolders, sceneGroupingItemsInFoundryOrder),
+    () => buildFolderTree(availableSceneFolders, sceneGroupingItemsInFoundryOrder),
     [availableSceneFolders, sceneGroupingItemsInFoundryOrder],
   );
   const groupedScenesByFolder = useMemo(
-    () =>
-      groupScenesByFolder(sceneGroupingItemsInFoundryOrder, foundryFolderTree),
+    () => groupScenesByFolder(sceneGroupingItemsInFoundryOrder, foundryFolderTree),
     [sceneGroupingItemsInFoundryOrder, foundryFolderTree],
   );
   const filteredGroupedScenes = useMemo(
@@ -864,10 +796,8 @@ function App() {
     return parentById;
   }, [foundryFolderTree]);
   const visibleSceneCount =
-    filteredGroupedScenes.roots.reduce(
-      (total, folder) => total + folder.totalSceneCount,
-      0,
-    ) + filteredGroupedScenes.ungroupedSceneIndices.length;
+    filteredGroupedScenes.roots.reduce((total, folder) => total + folder.totalSceneCount, 0) +
+    filteredGroupedScenes.ungroupedSceneIndices.length;
   const hasActiveSceneSearch = sceneSearchQuery.trim().length > 0;
   const visibleSceneIndicesInDisplayOrder = useMemo(() => {
     const orderedSceneIndices: number[] = [];
@@ -899,25 +829,17 @@ function App() {
   const usesTouchSelectionControls =
     !isContextMenuMode && availableScenes.length > 1 && !canHoverPreview;
   const hasRawMediaSources =
-    selectedRawFiles.length > 0 ||
-    (!!selectedFile && isRawMediaFile(selectedFile));
+    selectedRawFiles.length > 0 || (!!selectedFile && isRawMediaFile(selectedFile));
   const hasPairedMapSources = selectedPairedImports.length > 0;
   const hasEmbeddedMapDataSource =
-    availableScenes.length === 0 &&
-    !!selectedFile &&
-    !isRawMediaFile(selectedFile) &&
-    hasImage;
+    availableScenes.length === 0 && !!selectedFile && !isRawMediaFile(selectedFile) && hasImage;
   const hasArchiveMapSources =
     availableScenes.length > 0 &&
-    selectedScenes.some(
-      (scene) => getSceneMapImagePaths(scene.data).length > 0,
-    );
+    selectedScenes.some((scene) => getSceneMapImagePaths(scene.data).length > 0);
   const hasArchiveLightSources =
-    availableScenes.length > 0 &&
-    selectedScenes.some((scene) => sceneHasLightData(scene.data));
+    availableScenes.length > 0 && selectedScenes.some((scene) => sceneHasLightData(scene.data));
   const hasArchiveDrawingSources =
-    availableScenes.length > 0 &&
-    selectedScenes.some((scene) => sceneHasDrawingsData(scene.data));
+    availableScenes.length > 0 && selectedScenes.some((scene) => sceneHasDrawingsData(scene.data));
   const hasCompanionWallData = wallDataHasWallsOrDoors(selectedWallData);
   const hasCompanionDrawingData = wallDataHasDrawings(selectedWallData);
   const hasCompanionLightData = wallDataHasLights(selectedWallData);
@@ -928,28 +850,21 @@ function App() {
     wallDataHasDrawings(selection.wallData),
   );
   const hasPairedImportLightData = selectedPairedImports.some(
-    (selection) =>
-      Array.isArray(selection.wallData.lights) &&
-      selection.wallData.lights.length > 0,
+    (selection) => Array.isArray(selection.wallData.lights) && selection.wallData.lights.length > 0,
   );
   const hasStandaloneFileLightData =
     !!selectedFile && !isRawMediaFile(selectedFile) && selectedFileHasLights;
   const hasStandaloneFileDrawingData =
     !!selectedFile && !isRawMediaFile(selectedFile) && selectedFileHasDrawings;
   const hasStandaloneFileWallData =
-    !!selectedFile &&
-    !isRawMediaFile(selectedFile) &&
-    selectedFileHasWallsOrDoors;
+    !!selectedFile && !isRawMediaFile(selectedFile) && selectedFileHasWallsOrDoors;
   const hasLightImportSources =
     hasArchiveLightSources ||
     hasCompanionLightData ||
     hasPairedImportLightData ||
     hasStandaloneFileLightData;
   const hasMapWorkflowSources =
-    hasArchiveMapSources ||
-    hasRawMediaSources ||
-    hasEmbeddedMapDataSource ||
-    hasPairedMapSources;
+    hasArchiveMapSources || hasRawMediaSources || hasEmbeddedMapDataSource || hasPairedMapSources;
   const selectedSceneHasWallsOrDoors =
     availableScenes.length === 0 ||
     selectedScenes.some((scene) => sceneHasWallsOrDoors(scene.data));
@@ -963,9 +878,7 @@ function App() {
     );
   const selectedSceneHasMap =
     availableScenes.length === 0 ||
-    selectedScenes.some(
-      (scene) => getSceneMapImagePaths(scene.data).length > 0,
-    );
+    selectedScenes.some((scene) => getSceneMapImagePaths(scene.data).length > 0);
   const selectedSceneIsVideo = selectedScenes.some((scene) => !!scene.isVideo);
   const selectedPairedImportsContainVideo = selectedPairedImports.some(
     (selection) => selection.isVideo,
@@ -989,10 +902,7 @@ function App() {
           : selectedFileIsVideo;
   const selectedArchiveMapSourceCount =
     availableScenes.length > 0
-      ? selectedScenes.reduce(
-          (count, scene) => count + getSceneMapImagePaths(scene.data).length,
-          0,
-        )
+      ? selectedScenes.reduce((count, scene) => count + getSceneMapImagePaths(scene.data).length, 0)
       : 0;
   const selectedSourceCount =
     availableScenes.length > 0
@@ -1018,36 +928,21 @@ function App() {
   const wantsWallDoorImport = includeWallsWithMaps && hasWallImportSources;
   const wantsDrawingImport = includeImportedDrawings && hasDrawingImportSources;
   const wantsLightImport = includeImportedLights && hasLightImportSources;
-  const wantsFogFeatureImport =
-    wantsWallDoorImport || wantsDrawingImport || wantsLightImport;
+  const wantsFogFeatureImport = wantsWallDoorImport || wantsDrawingImport || wantsLightImport;
   const canImportToCurrentScene = wantsMapImport || wantsFogFeatureImport;
   const canCreateNewScene =
-    !isContextMenuMode &&
-    selectedSourceCount > 0 &&
-    includeMapImages &&
-    hasMapWorkflowSources;
+    !isContextMenuMode && selectedSourceCount > 0 && includeMapImages && hasMapWorkflowSources;
   const shouldUseMultiMapSceneCreation =
-    !isContextMenuMode &&
-    includeMapImages &&
-    hasMapWorkflowSources &&
-    selectedSourceCount > 1;
+    !isContextMenuMode && includeMapImages && hasMapWorkflowSources && selectedSourceCount > 1;
   const shouldShowLayoutControls =
-    !isContextMenuMode &&
-    includeMapImages &&
-    hasMapWorkflowSources &&
-    selectedSourceCount > 1;
+    !isContextMenuMode && includeMapImages && hasMapWorkflowSources && selectedSourceCount > 1;
   const shouldShowPlacementControl =
     !isContextMenuMode && includeMapImages && hasMapWorkflowSources;
-  const useMultiSceneSelectionLabel =
-    !isContextMenuMode && selectedSceneIndices.length > 1;
-  const videoCompressionBlocked =
-    selectedInputIsVideo && !isVideoCompressionSupported;
+  const useMultiSceneSelectionLabel = !isContextMenuMode && selectedSceneIndices.length > 1;
+  const videoCompressionBlocked = selectedInputIsVideo && !isVideoCompressionSupported;
   const shouldShowImportOptionsPanel = isContextMenuMode
     ? hasWallImportSources || hasDrawingImportSources || hasLightImportSources
-    : hasImage ||
-      hasWallImportSources ||
-      hasDrawingImportSources ||
-      hasLightImportSources;
+    : hasImage || hasWallImportSources || hasDrawingImportSources || hasLightImportSources;
   const hasAdvancedOptionContent =
     hasMapWorkflowSources ||
     hasWallImportSources ||
@@ -1070,21 +965,15 @@ function App() {
           : (selectedFile?.name ?? null);
   const loadedFeatureCounts =
     availableScenes.length > 0
-      ? sumFeatureCounts(
-          selectedScenes.map((scene) => countSceneFeatures(scene.data)),
-        )
+      ? sumFeatureCounts(selectedScenes.map((scene) => countSceneFeatures(scene.data)))
       : selectedPairedImports.length > 0
         ? sumFeatureCounts(
-            selectedPairedImports.map((selection) =>
-              countSceneFeatures(selection.wallData),
-            ),
+            selectedPairedImports.map((selection) => countSceneFeatures(selection.wallData)),
           )
         : selectedFile && !isRawMediaFile(selectedFile)
           ? selectedFileFeatureCounts
           : countSceneFeatures(selectedWallData);
-  const loadedMapCount = hasMapWorkflowSources
-    ? Math.max(selectedSourceCount, 1)
-    : 0;
+  const loadedMapCount = hasMapWorkflowSources ? Math.max(selectedSourceCount, 1) : 0;
   const wallChipLabel = (() => {
     const { walls, doors } = loadedFeatureCounts;
     if (walls === 0 && doors === 0) return "Walls & doors";
@@ -1092,15 +981,13 @@ function App() {
     if (walls === 0) return pluralize(doors, "door");
     return `${pluralize(walls, "wall")}, ${pluralize(doors, "door")}`;
   })();
-  const nothingEnabledToImport =
-    hasLoadedSource && !wantsMapImport && !wantsFogFeatureImport;
+  const nothingEnabledToImport = hasLoadedSource && !wantsMapImport && !wantsFogFeatureImport;
   const offersSceneSplit =
     !isContextMenuMode &&
     availableScenes.length > 0 &&
     selectedScenes.length > 1 &&
     includeMapImages;
-  const createsSeparateScenes =
-    offersSceneSplit && multiSceneMode === "separate";
+  const createsSeparateScenes = offersSceneSplit && multiSceneMode === "separate";
   // A scene upload can embed only one image. Scenes made of several images
   // need their maps uploaded and picked in Owlbear's map picker first.
   const separateScenesNeedMapPicker =
@@ -1116,8 +1003,8 @@ function App() {
       : createsSeparateScenes
         ? `Create ${selectedScenes.length} Scenes`
         : usesEditableSceneName
-        ? `Create Scene with ${pluralize(loadedMapCount, "Map")}`
-        : "Create New Scene";
+          ? `Create Scene with ${pluralize(loadedMapCount, "Map")}`
+          : "Create New Scene";
   const importToCurrentButtonLabel =
     pendingMapSelection?.action === "add-current" && wantsMapImport
       ? "Continue Adding Maps"
@@ -1274,10 +1161,7 @@ function App() {
             return;
           }
 
-          const preflight = await preflightVideoCompression(
-            mediaBlob,
-            preflightOptions,
-          );
+          const preflight = await preflightVideoCompression(mediaBlob, preflightOptions);
           if (!isMounted) return;
           if (!preflight.supported) {
             setUnsupported(
@@ -1312,10 +1196,7 @@ function App() {
           "Compression for this video is not supported by this browser. The original file will be uploaded instead.",
         );
       } else {
-        const preflight = await preflightVideoCompression(
-          primaryMediaFile,
-          preflightOptions,
-        );
+        const preflight = await preflightVideoCompression(primaryMediaFile, preflightOptions);
         if (!isMounted) return;
         if (!preflight.supported) {
           setUnsupported(
@@ -1374,10 +1255,7 @@ function App() {
         if (!OBR.isReady || !containerRef.current) return;
 
         const minHeight = 250;
-        const nextHeight = Math.max(
-          containerRef.current.offsetHeight,
-          minHeight,
-        );
+        const nextHeight = Math.max(containerRef.current.offsetHeight, minHeight);
         OBR.action.setHeight(nextHeight);
       });
     };
@@ -1453,12 +1331,8 @@ function App() {
   useEffect(() => {
     if (availableScenes.length !== 0) return;
     setSceneSearchQuery((previous) => (previous.length > 0 ? "" : previous));
-    setExpandedFolderIds((previous) =>
-      Object.keys(previous).length > 0 ? {} : previous,
-    );
-    setAvailableSceneFolders((previous) =>
-      previous.length > 0 ? [] : previous,
-    );
+    setExpandedFolderIds((previous) => (Object.keys(previous).length > 0 ? {} : previous));
+    setAvailableSceneFolders((previous) => (previous.length > 0 ? [] : previous));
   }, [availableScenes.length]);
 
   useEffect(() => {
@@ -1477,9 +1351,7 @@ function App() {
       }
     }
 
-    const selectedScene = sceneGroupingItems.find(
-      (scene) => scene.index === selectedSceneIndex,
-    );
+    const selectedScene = sceneGroupingItems.find((scene) => scene.index === selectedSceneIndex);
     const selectedFolderAncestors = new Set<string>();
     let currentFolderId = selectedScene?.folderId ?? null;
     while (currentFolderId) {
@@ -1496,9 +1368,7 @@ function App() {
       for (const folderId of validFolderIds) {
         const previousValue = previous[folderId];
         nextState[folderId] =
-          previousValue !== undefined
-            ? previousValue
-            : rootFolderIds.has(folderId);
+          previousValue !== undefined ? previousValue : rootFolderIds.has(folderId);
       }
       if (previous[UNGROUPED_FOLDER_ID] !== undefined) {
         nextState[UNGROUPED_FOLDER_ID] = previous[UNGROUPED_FOLDER_ID];
@@ -1540,19 +1410,9 @@ function App() {
     }
 
     if (availableScenes.length > 0) {
-      setHasImage(
-        selectedScenes.some(
-          (scene) => getSceneMapImagePaths(scene.data).length > 0,
-        ),
-      );
+      setHasImage(selectedScenes.some((scene) => getSceneMapImagePaths(scene.data).length > 0));
     }
-  }, [
-    availableScenes,
-    selectedScenes,
-    selectedRawFiles,
-    selectedPairedImports,
-    hasImage,
-  ]);
+  }, [availableScenes, selectedScenes, selectedRawFiles, selectedPairedImports, hasImage]);
 
   useEffect(() => {
     if (!hasAdvancedOptionContent && showAdvancedOptions) {
@@ -1572,10 +1432,7 @@ function App() {
     root.style.setProperty("--secondary-main", theme.secondary.main);
     root.style.setProperty("--secondary-light", theme.secondary.light);
     root.style.setProperty("--secondary-dark", theme.secondary.dark);
-    root.style.setProperty(
-      "--secondary-contrast",
-      theme.secondary.contrastText,
-    );
+    root.style.setProperty("--secondary-contrast", theme.secondary.contrastText);
     root.style.setProperty("--background-default", theme.background.default);
     root.style.setProperty("--background-paper", theme.background.paper);
 
@@ -1634,16 +1491,12 @@ function App() {
             const s = sceneList[nextSceneOffset++];
             // V11+ stores thumbnails in assets/scenes/<id>-thumb.webp
             const sceneId = s.data._id || "";
-            const v11ThumbPath = sceneId
-              ? `assets/scenes/${sceneId}-thumb.webp`
-              : null;
+            const v11ThumbPath = sceneId ? `assets/scenes/${sceneId}-thumb.webp` : null;
             const mapPaths = getSceneMapImagePaths(s.data);
 
-            const possiblePaths = [
-              v11ThumbPath,
-              s.data.thumb,
-              ...mapPaths,
-            ].filter(Boolean) as string[];
+            const possiblePaths = [v11ThumbPath, s.data.thumb, ...mapPaths].filter(
+              Boolean,
+            ) as string[];
             for (const imgPath of possiblePaths) {
               try {
                 const blob = await extractImageFromZip(zip, imgPath);
@@ -1655,23 +1508,16 @@ function App() {
               }
             }
             if (!s.thumbUrl) {
-              console.warn(
-                `Failed to extract any thumbnail or image for scene ${s.name}`,
-              );
+              console.warn(`Failed to extract any thumbnail or image for scene ${s.name}`);
             }
             loadedPreviewCount++;
             if (!isStale()) {
-              setBusyLabel(
-                `Loading scene previews (${loadedPreviewCount}/${sceneList.length})…`,
-              );
+              setBusyLabel(`Loading scene previews (${loadedPreviewCount}/${sceneList.length})…`);
             }
           }
         };
         await Promise.all(
-          Array.from(
-            { length: Math.min(PREVIEW_CONCURRENCY, sceneList.length) },
-            loadNextPreview,
-          ),
+          Array.from({ length: Math.min(PREVIEW_CONCURRENCY, sceneList.length) }, loadNextPreview),
         );
 
         if (isStale()) {
@@ -1756,28 +1602,17 @@ function App() {
 
     // Dropbox transformations
     if (newUrl.includes("dropbox.com/s/")) {
-      newUrl = newUrl.replace(
-        "www.dropbox.com/s/",
-        "dl.dropboxusercontent.com/s/",
-      );
+      newUrl = newUrl.replace("www.dropbox.com/s/", "dl.dropboxusercontent.com/s/");
       newUrl = newUrl.replace("dropbox.com/s/", "dl.dropboxusercontent.com/s/");
     }
     if (newUrl.includes("dropbox.com/scl/")) {
-      newUrl = newUrl.replace(
-        "www.dropbox.com/scl/",
-        "dl.dropboxusercontent.com/scl/",
-      );
-      newUrl = newUrl.replace(
-        "dropbox.com/scl/",
-        "dl.dropboxusercontent.com/scl/",
-      );
+      newUrl = newUrl.replace("www.dropbox.com/scl/", "dl.dropboxusercontent.com/scl/");
+      newUrl = newUrl.replace("dropbox.com/scl/", "dl.dropboxusercontent.com/scl/");
     }
 
     // GitHub transformations
     if (newUrl.includes("github.com/") && newUrl.includes("/blob/")) {
-      newUrl = newUrl
-        .replace("github.com", "raw.githubusercontent.com")
-        .replace("/blob/", "/");
+      newUrl = newUrl.replace("github.com", "raw.githubusercontent.com").replace("/blob/", "/");
     }
 
     return newUrl;
@@ -1812,14 +1647,10 @@ function App() {
         );
       }
 
-      if (!zipRes.ok)
-        throw new Error(`HTTP Error ${zipRes.status} downloading ZIP file.`);
+      if (!zipRes.ok) throw new Error(`HTTP Error ${zipRes.status} downloading ZIP file.`);
 
       const zipBlob = await zipRes.blob();
-      await handleZipFile(
-        zipBlob,
-        downloadUrl.split("/").pop()?.split("?")[0] || "module.zip",
-      );
+      await handleZipFile(zipBlob, downloadUrl.split("/").pop()?.split("?")[0] || "module.zip");
       return;
     }
 
@@ -1831,11 +1662,8 @@ function App() {
         ((fileData as { walls?: unknown[] }).walls?.length ?? 0) > 0
       : (Array.isArray((fileData as Partial<VTTMapData>).line_of_sight) &&
           ((fileData as Partial<VTTMapData>).line_of_sight?.length ?? 0) > 0) ||
-        (Array.isArray(
-          (fileData as Partial<VTTMapData>).objects_line_of_sight,
-        ) &&
-          ((fileData as Partial<VTTMapData>).objects_line_of_sight?.length ??
-            0) > 0) ||
+        (Array.isArray((fileData as Partial<VTTMapData>).objects_line_of_sight) &&
+          ((fileData as Partial<VTTMapData>).objects_line_of_sight?.length ?? 0) > 0) ||
         (Array.isArray((fileData as Partial<VTTMapData>).portals) &&
           ((fileData as Partial<VTTMapData>).portals?.length ?? 0) > 0);
     const fileHasLights = foundryFormat
@@ -1860,9 +1688,7 @@ function App() {
         : new File([originalBlob], originalName, { type: originalBlob.type });
 
     setSelectedFile(fileObj);
-    setSelectedWallData(
-      foundryFormat ? (fileData as FoundryVTTData) : null,
-    );
+    setSelectedWallData(foundryFormat ? (fileData as FoundryVTTData) : null);
     setSelectedRawFiles([]);
     setSelectedPairedImports([]);
     setAvailableScenes([]);
@@ -1947,8 +1773,8 @@ function App() {
       });
     }
 
-    const unmatchedJsonFiles = Array.from(jsonBuckets.values()).flatMap(
-      (bucket) => bucket.map((entry) => entry.file),
+    const unmatchedJsonFiles = Array.from(jsonBuckets.values()).flatMap((bucket) =>
+      bucket.map((entry) => entry.file),
     );
 
     return {
@@ -1987,9 +1813,7 @@ function App() {
       return null;
     }
 
-    const lineOfSight = Array.isArray(source.line_of_sight)
-      ? source.line_of_sight
-      : [];
+    const lineOfSight = Array.isArray(source.line_of_sight) ? source.line_of_sight : [];
     const objectLineOfSight = Array.isArray(source.objects_line_of_sight)
       ? source.objects_line_of_sight
       : [];
@@ -2067,12 +1891,9 @@ function App() {
         if (fetchToken !== fileLoadTokenRef.current) return;
       } catch {
         setManualDownloadUrl(targetUrl);
-        throw new Error(
-          `Failed to fetch (CORS block or invalid URL). Please download manually.`,
-        );
+        throw new Error(`Failed to fetch (CORS block or invalid URL). Please download manually.`);
       }
-      if (!res.ok)
-        throw new Error(`HTTP ${res.status} returned from remote server.`);
+      if (!res.ok) throw new Error(`HTTP ${res.status} returned from remote server.`);
 
       const clonedRes = res.clone();
 
@@ -2080,31 +1901,20 @@ function App() {
       const isZipPath = moduleUrl.toLowerCase().split("?")[0].endsWith(".zip");
       const contentType = res.headers.get("content-type") || "";
 
-      if (
-        isZipPath ||
-        contentType.includes("zip") ||
-        contentType.includes("octet-stream")
-      ) {
+      if (isZipPath || contentType.includes("zip") || contentType.includes("octet-stream")) {
         try {
           const zipBlob = await res.blob();
-          await handleZipFile(
-            zipBlob,
-            moduleUrl.split("/").pop()?.split("?")[0] || "module.zip",
-          );
+          await handleZipFile(zipBlob, moduleUrl.split("/").pop()?.split("?")[0] || "module.zip");
           if (fileInputRef.current) fileInputRef.current.value = "";
           setShowUrlInput(false);
           return; // Successfully handled as zip
         } catch (e) {
           // Might not actually be a zip, fallback to text parsing if needed
-          console.warn(
-            "Attempted to parse as zip but failed, falling back to JSON parsing",
-            e,
-          );
+          console.warn("Attempted to parse as zip but failed, falling back to JSON parsing", e);
         }
       }
 
-      const mediaUrlPattern =
-        /\.(png|jpe?g|webp|avif|gif|bmp|mp4|webm|mov|avi|mkv|ogv)(\?.*)?$/i;
+      const mediaUrlPattern = /\.(png|jpe?g|webp|avif|gif|bmp|mp4|webm|mov|avi|mkv|ogv)(\?.*)?$/i;
       const isMediaUrl =
         contentType.startsWith("image/") ||
         contentType.startsWith("video/") ||
@@ -2123,8 +1933,7 @@ function App() {
         }
 
         const mediaBlob = await res.blob();
-        const fileName =
-          moduleUrl.split("/").pop()?.split("?")[0] || "downloaded.asset";
+        const fileName = moduleUrl.split("/").pop()?.split("?")[0] || "downloaded.asset";
         const file = new File([mediaBlob], fileName, { type: mediaBlob.type });
         processMediaFile(file);
         if (fileInputRef.current) fileInputRef.current.value = "";
@@ -2140,13 +1949,10 @@ function App() {
       try {
         fileData = JSON.parse(text);
       } catch {
-        throw new Error(
-          "Target file was not a valid ZIP archive or JSON formatted string.",
-        );
+        throw new Error("Target file was not a valid ZIP archive or JSON formatted string.");
       }
 
-      const fileName =
-        moduleUrl.split("/").pop()?.split("?")[0] || "downloaded.json";
+      const fileName = moduleUrl.split("/").pop()?.split("?")[0] || "downloaded.json";
       const blob = new Blob([text], { type: "application/json" });
 
       await processJsonData(fileData, fileName, blob);
@@ -2155,10 +1961,7 @@ function App() {
     } catch (e: unknown) {
       console.error(e);
       const errorMessage = e instanceof Error ? e.message : "Unknown error";
-      if (
-        !errorMessage.includes("download manually") &&
-        !errorMessage.includes("CORS block")
-      ) {
+      if (!errorMessage.includes("download manually") && !errorMessage.includes("CORS block")) {
         OBR.notification.show(`${errorMessage}`, "ERROR");
       }
     }
@@ -2166,9 +1969,7 @@ function App() {
     setBusyLabel(null);
   };
 
-  const handleFileSelect = async (
-    event: React.ChangeEvent<HTMLInputElement>,
-  ) => {
+  const handleFileSelect = async (event: React.ChangeEvent<HTMLInputElement>) => {
     setManualDownloadUrl(null);
     const files = Array.from(event.target.files ?? []);
     if (files.length === 0) return;
@@ -2189,8 +1990,7 @@ function App() {
 
       const mediaFiles = files.filter((file) => isRawMediaFile(file));
       const jsonFiles = files.filter((file) => isJsonDataFile(file));
-      const hasMixedMediaAndJson =
-        mediaFiles.length > 0 && jsonFiles.length > 0;
+      const hasMixedMediaAndJson = mediaFiles.length > 0 && jsonFiles.length > 0;
 
       if (hasMixedMediaAndJson) {
         try {
@@ -2209,8 +2009,7 @@ function App() {
           }
 
           if (unmatchedMediaFiles.length > 0 || unmatchedJsonFiles.length > 0) {
-            const skippedCount =
-              unmatchedMediaFiles.length + unmatchedJsonFiles.length;
+            const skippedCount = unmatchedMediaFiles.length + unmatchedJsonFiles.length;
             await OBR.notification.show(
               `${pluralize(skippedCount, "file")} skipped because no partner with the same name was selected.`,
               "WARNING",
@@ -2294,9 +2093,7 @@ function App() {
       }
 
       const isValidExtension =
-        fileName.endsWith(".uvtt") ||
-        fileName.endsWith(".dd2vtt") ||
-        fileName.endsWith(".json");
+        fileName.endsWith(".uvtt") || fileName.endsWith(".dd2vtt") || fileName.endsWith(".json");
       // On iOS, the file might not have the correct extension but still be valid JSON
       const isValidType =
         isValidExtension ||
@@ -2356,17 +2153,15 @@ function App() {
     }
   };
 
-  const buildVideoCompressionOptions = (
-    abortSignal?: AbortSignal,
-  ): VideoCompressionOptions => {
+  const buildVideoCompressionOptions = (abortSignal?: AbortSignal): VideoCompressionOptions => {
     const parsedMaxDimension = Number(maxResolutionDimension);
     return {
       preferredCodec: preferredVideoCodec,
       keepAudio: !removeVideoAudio,
       forceTranscodeUnderLimit: forceVideoTranscode,
       ...(abortSignal && { abortSignal }),
-      ...(Number.isFinite(parsedMaxDimension) && parsedMaxDimension > 0
-        && { maxDimension: parsedMaxDimension }),
+      ...(Number.isFinite(parsedMaxDimension) &&
+        parsedMaxDimension > 0 && { maxDimension: parsedMaxDimension }),
     };
   };
 
@@ -2400,8 +2195,7 @@ function App() {
       .map((source, index) => {
         const media = source.mediaBlob;
         const fileLike = media as File;
-        const lastModified =
-          typeof fileLike.lastModified === "number" ? fileLike.lastModified : 0;
+        const lastModified = typeof fileLike.lastModified === "number" ? fileLike.lastModified : 0;
         const wallData = source.wallData;
         const wallResolution = wallData?.resolution;
 
@@ -2423,9 +2217,7 @@ function App() {
     return `scene-importer:${hashMapSourceSignature(signature)}`;
   };
 
-  const buildMapSelectionSettingsFingerprint = (
-    action: PendingMapSelectionAction,
-  ): string => {
+  const buildMapSelectionSettingsFingerprint = (action: PendingMapSelectionAction): string => {
     return JSON.stringify({
       action,
       compressionMode,
@@ -2470,9 +2262,7 @@ function App() {
             mediaBlobByPath.set(mapPath, mediaBlob);
           }
           const mapName =
-            mapSources.length > 1
-              ? `${scene.name || "Map"} (${index + 1})`
-              : scene.name || "Map";
+            mapSources.length > 1 ? `${scene.name || "Map"} (${index + 1})` : scene.name || "Map";
           const logicalMap = foundryPlan.maps.find((candidate) =>
             candidate.layers.some((layer) => layer.id === mapSource.id),
           );
@@ -2492,8 +2282,7 @@ function App() {
             // from that map's corner (a tile when the scene has no background).
             wallData:
               index === 0
-                ? Number.isFinite(mapSource.placement?.x) &&
-                  Number.isFinite(mapSource.placement?.y)
+                ? Number.isFinite(mapSource.placement?.x) && Number.isFinite(mapSource.placement?.y)
                   ? convertFoundryToVTTData(scene.data, {
                       origin: {
                         x: mapSource.placement?.x as number,
@@ -2536,8 +2325,7 @@ function App() {
     }
 
     if (availableScenes.length > 0) {
-      const archiveSources =
-        await buildArchiveSceneMapImportSources(selectedScenes);
+      const archiveSources = await buildArchiveSceneMapImportSources(selectedScenes);
       return archiveSources;
     }
 
@@ -2568,14 +2356,8 @@ function App() {
       });
     }
 
-    if (
-      sources.length === 0 &&
-      selectedFile &&
-      !isRawMediaFile(selectedFile) &&
-      hasImage
-    ) {
-      const embeddedMapSource =
-        await buildMapImportSourceFromVTTFile(selectedFile);
+    if (sources.length === 0 && selectedFile && !isRawMediaFile(selectedFile) && hasImage) {
+      const embeddedMapSource = await buildMapImportSourceFromVTTFile(selectedFile);
       if (embeddedMapSource) {
         sources.push(embeddedMapSource);
       }
@@ -2607,9 +2389,7 @@ function App() {
     setSelectionReview(null);
   };
 
-  const handleAddMapsToCurrentScene = async (
-    runOptions: MapWorkflowRunOptions = {},
-  ) => {
+  const handleAddMapsToCurrentScene = async (runOptions: MapWorkflowRunOptions = {}) => {
     setIsLoading(true);
     setUploadProgress(0);
     setCompressionStage("Preparing maps");
@@ -2707,9 +2487,7 @@ function App() {
     }
   };
 
-  const handleCreateMultiMapScene = async (
-    runOptions: MapWorkflowRunOptions = {},
-  ) => {
+  const handleCreateMultiMapScene = async (runOptions: MapWorkflowRunOptions = {}) => {
     setIsLoading(true);
     setUploadProgress(0);
     setCompressionStage("Preparing maps");
@@ -2825,9 +2603,7 @@ function App() {
     void handleCreateMultiMapScene(runOptions);
   };
 
-  const runMapWorkflowFromSelectionState = (
-    runOptions: MapWorkflowRunOptions = {},
-  ) => {
+  const runMapWorkflowFromSelectionState = (runOptions: MapWorkflowRunOptions = {}) => {
     const action =
       pendingMapSelection?.action ||
       lastMapWorkflowAction ||
@@ -2851,10 +2627,7 @@ function App() {
   };
 
   const handleCreateSceneDestination = () => {
-    if (
-      shouldUseMultiMapSceneCreation &&
-      (!createsSeparateScenes || separateScenesNeedMapPicker)
-    ) {
+    if (shouldUseMultiMapSceneCreation && (!createsSeparateScenes || separateScenesNeedMapPicker)) {
       runMapWorkflowByAction("multi-scene");
       return;
     }
@@ -2862,12 +2635,7 @@ function App() {
   };
 
   const handleCreateNewScene = async () => {
-    if (
-      !selectedFile &&
-      availableScenes.length === 0 &&
-      selectedPairedImports.length === 0
-    )
-      return;
+    if (!selectedFile && availableScenes.length === 0 && selectedPairedImports.length === 0) return;
 
     const waitForProgressFrame = async () => {
       await new Promise<void>((resolve) => {
@@ -2881,16 +2649,12 @@ function App() {
     resetMapWorkflowState();
     setUploadProgress(0);
     setMapFileProgress(null);
-    setCompressionStage(
-      selectedInputIsVideo ? "Preparing video encoder" : "Preparing image",
-    );
+    setCompressionStage(selectedInputIsVideo ? "Preparing video encoder" : "Preparing image");
     await waitForProgressFrame();
     try {
       const abortController = new AbortController();
       compressionAbortRef.current = abortController;
-      const videoCompressionOptions = buildVideoCompressionOptions(
-        abortController.signal,
-      );
+      const videoCompressionOptions = buildVideoCompressionOptions(abortController.signal);
       const fogImportOptions = {
         includeWalls: includeWallsWithMaps,
         includeDrawings: includeImportedDrawings,
@@ -2900,8 +2664,7 @@ function App() {
       if (selectedPairedImports.length > 0) {
         const pairedImport = selectedPairedImports[0];
         const uploadName =
-          pairedImport.name ||
-          pairedImport.mediaFile.name.replace(/\.[^/.]+$/, "");
+          pairedImport.name || pairedImport.mediaFile.name.replace(/\.[^/.]+$/, "");
 
         await uploadMediaSceneWithWallData(
           pairedImport.mediaFile,
@@ -2917,9 +2680,7 @@ function App() {
         const batchEntries = [];
         for (const sceneInfo of selectedScenes) {
           if (!isFoundryVTTData(sceneInfo.data)) continue;
-          const [mapSource] = await buildArchiveSceneMapImportSources([
-            sceneInfo,
-          ]);
+          const [mapSource] = await buildArchiveSceneMapImportSources([sceneInfo]);
           if (!mapSource) {
             throw new Error(`No map image found for "${sceneInfo.name}".`);
           }
@@ -2942,9 +2703,7 @@ function App() {
         if (!scene || !isFoundryVTTData(scene)) {
           throw new Error("Selected scene data is not compatible.");
         }
-        const sceneMapSources = await buildArchiveSceneMapImportSources([
-          selectedScene,
-        ]);
+        const sceneMapSources = await buildArchiveSceneMapImportSources([selectedScene]);
         if (sceneMapSources.length === 0) {
           throw new Error("No image found for this scene.");
         }
@@ -3038,8 +2797,7 @@ function App() {
         if (err && typeof err === "object") {
           const asRecord = err as Record<string, unknown>;
           const nested = asRecord.error as Record<string, unknown> | undefined;
-          if (nested && typeof nested.message === "string")
-            return nested.message;
+          if (nested && typeof nested.message === "string") return nested.message;
           if (typeof asRecord.message === "string") return asRecord.message;
         }
         return "Unknown error";
@@ -3056,10 +2814,7 @@ function App() {
       const message = getErrorMessage(error);
       const errorCode = getErrorCode(error);
       const lowerMessage = message.toLowerCase();
-      if (
-        errorCode === "VIDEO_COMPRESSION_ABORTED" ||
-        lowerMessage.includes("aborted")
-      ) {
+      if (errorCode === "VIDEO_COMPRESSION_ABORTED" || lowerMessage.includes("aborted")) {
         OBR.notification.show("Compression canceled.", "INFO");
       } else if (
         errorCode === "VIDEO_COMPRESSION_NO_PROGRESS" ||
@@ -3092,15 +2847,9 @@ function App() {
             ? "Bestling may exceed your account upload limit. Try Standard mode or reduce Max resolution in Advanced settings."
             : "Try reducing Max resolution in Advanced settings or using H.264 codec.";
         const suffix = message.endsWith(".") ? "" : ".";
-        OBR.notification.show(
-          toNotificationMessage(`${message}${suffix} ${hint}`),
-          "WARNING",
-        );
+        OBR.notification.show(toNotificationMessage(`${message}${suffix} ${hint}`), "WARNING");
       } else {
-        OBR.notification.show(
-          toNotificationMessage(`Failed to create scene: ${message}`),
-          "ERROR",
-        );
+        OBR.notification.show(toNotificationMessage(`Failed to create scene: ${message}`), "ERROR");
       }
     } finally {
       compressionAbortRef.current = null;
@@ -3113,11 +2862,7 @@ function App() {
   };
 
   const handleAddWallsToCurrentScene = async () => {
-    if (
-      !includeWallsWithMaps &&
-      !includeImportedDrawings &&
-      !includeImportedLights
-    ) {
+    if (!includeWallsWithMaps && !includeImportedDrawings && !includeImportedLights) {
       await OBR.notification.show(
         "Enable walls/doors, drawings/text, or lights to import scene data.",
         "INFO",
@@ -3177,11 +2922,9 @@ function App() {
     // table is lined up to them instead of being dropped at the scene origin.
     const globalSceneData = isContextMenuMode
       ? undefined
-      : selectedWallData ?? availableScenes[selectedSceneIndex]?.data;
+      : (selectedWallData ?? availableScenes[selectedSceneIndex]?.data);
     const globalFoundrySceneData =
-      !hasMapWorkflowSources && isFoundryVTTData(globalSceneData)
-        ? globalSceneData
-        : null;
+      !hasMapWorkflowSources && isFoundryVTTData(globalSceneData) ? globalSceneData : null;
     let globalFoundryAnchor: FoundrySceneAnchorOnTable | undefined;
 
     setIsLoading(true);
@@ -3198,10 +2941,7 @@ function App() {
           resolvedContextLogicalMap,
           contextAnchorMapId,
           {
-            scope:
-              contextMultiMapImportMode === "full-rooted"
-                ? "full-scene"
-                : "selected-map",
+            scope: contextMultiMapImportMode === "full-rooted" ? "full-scene" : "selected-map",
             includeWalls: includeWallsWithMaps,
             includeDrawings: includeImportedDrawings,
             lightOptions: buildLightImportOptions(),
@@ -3209,10 +2949,7 @@ function App() {
           },
         );
         const importedCount =
-          result.wallCount +
-          result.doorCount +
-          result.lightCount +
-          result.drawingItemCount;
+          result.wallCount + result.doorCount + result.lightCount + result.drawingItemCount;
         if (importedCount === 0) {
           await OBR.notification.show(
             `No enabled scene features were found for ${result.logicalMapLabel}.`,
@@ -3230,12 +2967,8 @@ function App() {
         }
         if (contextMultiMapImportMode === "selected-only") {
           const ambiguousCount =
-            (includeWallsWithMaps
-              ? resolvedContextLogicalMap.ambiguousWallIndexes.length
-              : 0) +
-            (includeImportedLights
-              ? resolvedContextLogicalMap.ambiguousLightIndexes.length
-              : 0) +
+            (includeWallsWithMaps ? resolvedContextLogicalMap.ambiguousWallIndexes.length : 0) +
+            (includeImportedLights ? resolvedContextLogicalMap.ambiguousLightIndexes.length : 0) +
             (includeImportedDrawings
               ? resolvedContextLogicalMap.ambiguousDrawingIndexes.length
               : 0);
@@ -3259,11 +2992,15 @@ function App() {
           lightOptions: buildLightImportOptions(),
         });
 
-        await showMapWorkflowMismatchWarning(result, {
-          includeWalls: includeWallsWithMaps && hasWallImportSources,
-          includeDrawings: includeImportedDrawings && hasDrawingImportSources,
-          includeLights: includeImportedLights && hasLightImportSources,
-        }, "no-feature-data");
+        await showMapWorkflowMismatchWarning(
+          result,
+          {
+            includeWalls: includeWallsWithMaps && hasWallImportSources,
+            includeDrawings: includeImportedDrawings && hasDrawingImportSources,
+            includeLights: includeImportedLights && hasLightImportSources,
+          },
+          "no-feature-data",
+        );
 
         if (result.wallsAppliedToMapCount === 0) {
           await OBR.notification.show(
@@ -3295,10 +3032,7 @@ function App() {
           },
         );
         const importedCount =
-          result.wallCount +
-          result.doorCount +
-          result.lightCount +
-          result.drawingItemCount;
+          result.wallCount + result.doorCount + result.lightCount + result.drawingItemCount;
         await OBR.notification.show(
           importedCount === 0
             ? "No enabled scene features were found in this scene."
@@ -3452,9 +3186,7 @@ function App() {
           handleSceneCardSelection(
             sceneIndex,
             event.shiftKey,
-            event.metaKey ||
-              event.ctrlKey ||
-              (usesTouchSelectionControls && touchMultiSelectMode),
+            event.metaKey || event.ctrlKey || (usesTouchSelectionControls && touchMultiSelectMode),
           );
         }}
         onClick={(event) => {
@@ -3465,15 +3197,9 @@ function App() {
 
           const isRangeSelect = event.shiftKey;
           const isMultiSelectToggle =
-            event.metaKey ||
-            event.ctrlKey ||
-            (usesTouchSelectionControls && touchMultiSelectMode);
+            event.metaKey || event.ctrlKey || (usesTouchSelectionControls && touchMultiSelectMode);
 
-          handleSceneCardSelection(
-            sceneIndex,
-            isRangeSelect,
-            isMultiSelectToggle,
-          );
+          handleSceneCardSelection(sceneIndex, isRangeSelect, isMultiSelectToggle);
         }}
         onMouseEnter={() => {
           if (!canHoverPreview || !scene.thumbUrl) return;
@@ -3533,10 +3259,7 @@ function App() {
           }
 
           const elapsedMs = Date.now() - pressStartedAt;
-          if (
-            !hoveredSceneThumb &&
-            elapsedMs >= PREVIEW_TOUCH_RELEASE_THRESHOLD_MS
-          ) {
+          if (!hoveredSceneThumb && elapsedMs >= PREVIEW_TOUCH_RELEASE_THRESHOLD_MS) {
             clearPreviewOpenTimeout();
             clearPreviewHideTimeout();
             previewSourceIndexRef.current = sceneIndex;
@@ -3560,7 +3283,8 @@ function App() {
           if (canHoverPreview) return;
           touchPreviewPressStartedAtRef.current = null;
           clearPreviewOpenTimeout();
-        }}>
+        }}
+      >
         <div className="scene-thumb-container">
           {isSceneSelected(sceneIndex) && (
             <div className="scene-selected-badge" aria-hidden="true">
@@ -3590,9 +3314,7 @@ function App() {
                 loop
                 muted
                 playsInline
-                preload={
-                  selectedSceneIndex === sceneIndex ? "metadata" : "none"
-                }
+                preload={selectedSceneIndex === sceneIndex ? "metadata" : "none"}
               />
             ) : (
               <img
@@ -3612,7 +3334,8 @@ function App() {
         <div
           className="scene-name"
           aria-hidden="true"
-          title={scene.name || `Scene ${sceneIndex + 1}`}>
+          title={scene.name || `Scene ${sceneIndex + 1}`}
+        >
           {scene.name || `Scene ${sceneIndex + 1}`}
         </div>
       </div>
@@ -3630,10 +3353,7 @@ function App() {
     }));
   };
 
-  const renderFolderNode = (
-    folder: FoundryGroupedFolderNode,
-    depth: number,
-  ) => {
+  const renderFolderNode = (folder: FoundryGroupedFolderNode, depth: number) => {
     if (folder.totalSceneCount === 0) return null;
     const expanded = isFolderExpanded(folder.id);
 
@@ -3641,15 +3361,16 @@ function App() {
       <section
         key={folder.id}
         className="scene-folder-section"
-        style={{ marginLeft: `${Math.max(0, depth) * 10}px` }}>
+        style={{ marginLeft: `${Math.max(0, depth) * 10}px` }}
+      >
         <button
           type="button"
           className="scene-folder-header"
           onClick={() => toggleFolderExpanded(folder.id)}
           aria-expanded={expanded}
-          aria-controls={`scene-folder-${folder.id}`}>
-          <span className={`scene-folder-caret${expanded ? " expanded" : ""}`}
-            aria-hidden="true">
+          aria-controls={`scene-folder-${folder.id}`}
+        >
+          <span className={`scene-folder-caret${expanded ? " expanded" : ""}`} aria-hidden="true">
             ▸
           </span>
           <span className="scene-folder-name" title={folder.name}>
@@ -3658,18 +3379,15 @@ function App() {
           <span className="scene-folder-count">{folder.totalSceneCount}</span>
         </button>
         {expanded && (
-          <div
-            className="scene-folder-content"
-            id={`scene-folder-${folder.id}`}>
+          <div className="scene-folder-content" id={`scene-folder-${folder.id}`}>
             {folder.sceneIndices.length > 0 && (
               <div
                 className="scene-gallery"
                 role="listbox"
                 aria-label={folder.name}
-                aria-multiselectable={!isContextMenuMode}>
-                {folder.sceneIndices.map((sceneIndex) =>
-                  renderSceneCard(sceneIndex),
-                )}
+                aria-multiselectable={!isContextMenuMode}
+              >
+                {folder.sceneIndices.map((sceneIndex) => renderSceneCard(sceneIndex))}
               </div>
             )}
             {folder.children.map((child) => renderFolderNode(child, depth + 1))}
@@ -3682,9 +3400,7 @@ function App() {
   return (
     <Box className={containerClassName} ref={containerRef}>
       {!isGM ? (
-        <Typography variant="body2">
-          This extension requires GM privileges to use.
-        </Typography>
+        <Typography variant="body2">This extension requires GM privileges to use.</Typography>
       ) : (
         <>
           <Typography variant="h6" sx={{ fontWeight: 600 }}>
@@ -3698,7 +3414,8 @@ function App() {
               color={hasLoadedSource ? "inherit" : "primary"}
               className={`file-picker${hasLoadedSource ? " has-file" : ""}`}
               disabled={isLoading}
-              fullWidth>
+              fullWidth
+            >
               <span className="file-picker-title">
                 {loadedSourceLabel ??
                   (isContextMenuMode
@@ -3747,13 +3464,15 @@ function App() {
                     onClick={handleFetchUrl}
                     disabled={!moduleUrl || isLoading}
                     variant="contained"
-                    sx={{ flex: 1 }}>
+                    sx={{ flex: 1 }}
+                  >
                     Fetch from URL
                   </Button>
                   <Button
                     onClick={() => setShowUrlInput(false)}
                     disabled={isLoading}
-                    variant="outlined">
+                    variant="outlined"
+                  >
                     Cancel
                   </Button>
                 </Stack>
@@ -3764,7 +3483,8 @@ function App() {
                 disabled={isLoading}
                 variant="text"
                 size="small"
-                sx={{ alignSelf: "flex-start", px: 0.5 }}>
+                sx={{ alignSelf: "flex-start", px: 0.5 }}
+              >
                 Import from URL instead
               </Button>
             )}
@@ -3775,15 +3495,15 @@ function App() {
                   Download it first
                 </Typography>
                 <Typography variant="body2" className="notice-text">
-                  This server doesn't allow direct imports. Download the file,
-                  then choose it above.
+                  This server doesn't allow direct imports. Download the file, then choose it above.
                 </Typography>
                 <Button
                   href={manualDownloadUrl}
                   target="_blank"
                   rel="noreferrer"
                   variant="contained"
-                  fullWidth>
+                  fullWidth
+                >
                   Download File
                 </Button>
               </Box>
@@ -3809,15 +3529,14 @@ function App() {
                         sx={{ minWidth: "auto", px: 0.75 }}
                         onClick={() =>
                           setSelectedSceneIndices(
-                            selectedSceneIndices.length ===
-                              availableScenes.length
+                            selectedSceneIndices.length === availableScenes.length
                               ? [selectedSceneIndex]
-                              : visibleSceneIndicesInDisplayOrder.length > 0 &&
-                                  hasActiveSceneSearch
+                              : visibleSceneIndicesInDisplayOrder.length > 0 && hasActiveSceneSearch
                                 ? visibleSceneIndicesInDisplayOrder
                                 : availableScenes.map((_, index) => index),
                           )
-                        }>
+                        }
+                      >
                         {selectedSceneIndices.length === availableScenes.length
                           ? "Keep one"
                           : "Select all"}
@@ -3825,10 +3544,7 @@ function App() {
                     )}
                 </Box>
                 {!isContextMenuMode && availableScenes.length > 1 && (
-                  <Typography
-                    variant="caption"
-                    className="help-text"
-                    sx={{ mb: 0.5 }}>
+                  <Typography variant="caption" className="help-text" sx={{ mb: 0.5 }}>
                     {usesTouchSelectionControls
                       ? touchMultiSelectMode
                         ? "Tap scenes to add or remove them."
@@ -3841,7 +3557,8 @@ function App() {
                     direction="row"
                     spacing={1}
                     className="touch-selection-controls"
-                    sx={{ mb: 1 }}>
+                    sx={{ mb: 1 }}
+                  >
                     <Button
                       size="small"
                       variant={touchMultiSelectMode ? "contained" : "outlined"}
@@ -3852,10 +3569,9 @@ function App() {
                           }
                           return !previous;
                         });
-                      }}>
-                      {touchMultiSelectMode
-                        ? "Multi-select: On"
-                        : "Enable Multi-select"}
+                      }}
+                    >
+                      {touchMultiSelectMode ? "Multi-select: On" : "Enable Multi-select"}
                     </Button>
                     {touchMultiSelectMode && (
                       <>
@@ -3868,7 +3584,8 @@ function App() {
                               (_, sceneIndex) => sceneIndex,
                             );
                             setSelectedSceneIndices(everyIndex);
-                          }}>
+                          }}
+                        >
                           Select All
                         </Button>
                         <Button
@@ -3876,7 +3593,8 @@ function App() {
                           variant="text"
                           onClick={() => {
                             setSelectedSceneIndices([selectedSceneIndex]);
-                          }}>
+                          }}
+                        >
                           Keep One
                         </Button>
                       </>
@@ -3891,37 +3609,37 @@ function App() {
                   placeholder="Search scenes"
                   className="scene-search-input"
                   sx={{ mb: 1 }}
-                  slotProps={{ htmlInput: {
-                    "aria-label": "Search scenes",
-                  } }}
+                  slotProps={{
+                    htmlInput: {
+                      "aria-label": "Search scenes",
+                    },
+                  }}
                 />
                 <div
                   className="scene-folder-scroll"
                   onClickCapture={() => {
                     if (!canHoverPreview || !hoveredSceneThumb) return;
-                    suppressedPreviewCardIndexRef.current =
-                      previewSourceIndexRef.current;
+                    suppressedPreviewCardIndexRef.current = previewSourceIndexRef.current;
                     clearPreviewOpenTimeout();
                     clearPreviewHideTimeout();
                     setHoveredSceneThumb(null);
                   }}
-                  onScroll={() => setHoveredSceneThumb(null)}>
-                  {filteredGroupedScenes.roots.map((folder) =>
-                    renderFolderNode(folder, 0),
-                  )}
+                  onScroll={() => setHoveredSceneThumb(null)}
+                >
+                  {filteredGroupedScenes.roots.map((folder) => renderFolderNode(folder, 0))}
                   {filteredGroupedScenes.ungroupedSceneIndices.length > 0 && (
                     <section className="scene-folder-section">
                       <button
                         type="button"
                         className="scene-folder-header"
-                        onClick={() =>
-                          toggleFolderExpanded(UNGROUPED_FOLDER_ID)
-                        }
+                        onClick={() => toggleFolderExpanded(UNGROUPED_FOLDER_ID)}
                         aria-expanded={isFolderExpanded(UNGROUPED_FOLDER_ID)}
-                        aria-controls="scene-folder-ungrouped">
+                        aria-controls="scene-folder-ungrouped"
+                      >
                         <span
                           className={`scene-folder-caret${isFolderExpanded(UNGROUPED_FOLDER_ID) ? " expanded" : ""}`}
-                          aria-hidden="true">
+                          aria-hidden="true"
+                        >
                           ▸
                         </span>
                         <span className="scene-folder-name">Ungrouped</span>
@@ -3930,16 +3648,15 @@ function App() {
                         </span>
                       </button>
                       {isFolderExpanded(UNGROUPED_FOLDER_ID) && (
-                        <div
-                          className="scene-folder-content"
-                          id="scene-folder-ungrouped">
+                        <div className="scene-folder-content" id="scene-folder-ungrouped">
                           <div
                             className="scene-gallery"
                             role="listbox"
                             aria-label="Ungrouped scenes"
-                            aria-multiselectable={!isContextMenuMode}>
-                            {filteredGroupedScenes.ungroupedSceneIndices.map(
-                              (sceneIndex) => renderSceneCard(sceneIndex),
+                            aria-multiselectable={!isContextMenuMode}
+                          >
+                            {filteredGroupedScenes.ungroupedSceneIndices.map((sceneIndex) =>
+                              renderSceneCard(sceneIndex),
                             )}
                           </div>
                         </div>
@@ -3947,9 +3664,7 @@ function App() {
                     </section>
                   )}
                   {visibleSceneCount === 0 && (
-                    <Typography
-                      variant="caption"
-                      className="help-text scene-empty-search">
+                    <Typography variant="caption" className="help-text scene-empty-search">
                       No scenes matched your search.
                     </Typography>
                   )}
@@ -3963,29 +3678,23 @@ function App() {
                   Which map is already on the table?
                 </Typography>
                 <Typography variant="body2" className="notice-text">
-                  This Foundry scene contains several maps and the selected OBR
-                  map could not be identified safely. Choose the matching map;
-                  its composed image layers are handled automatically.
+                  This Foundry scene contains several maps and the selected OBR map could not be
+                  identified safely. Choose the matching map; its composed image layers are handled
+                  automatically.
                 </Typography>
                 <FormControl fullWidth size="small">
-                  <InputLabel id="context-logical-map-label">
-                    Foundry map
-                  </InputLabel>
+                  <InputLabel id="context-logical-map-label">Foundry map</InputLabel>
                   <Select
                     labelId="context-logical-map-label"
                     label="Foundry map"
                     value={contextLogicalMapId}
-                    onChange={(event) =>
-                      setContextLogicalMapId(event.target.value as string)
-                    }
-                    disabled={isLoading}>
+                    onChange={(event) => setContextLogicalMapId(event.target.value as string)}
+                    disabled={isLoading}
+                  >
                     {contextLogicalMapOptions.map((option) => (
                       <MenuItem key={option.id} value={option.id}>
-                        <Box
-                          sx={{ display: "flex", flexDirection: "column" }}>
-                          <Typography variant="body2">
-                            {option.label}
-                          </Typography>
+                        <Box sx={{ display: "flex", flexDirection: "column" }}>
+                          <Typography variant="body2">{option.label}</Typography>
                           <Typography variant="caption" sx={{ opacity: 0.75 }}>
                             {option.detail}
                           </Typography>
@@ -3996,7 +3705,6 @@ function App() {
                 </FormControl>
               </Box>
             )}
-
           </Stack>
 
           {hoveredSceneThumb && (
@@ -4011,34 +3719,23 @@ function App() {
                 hideHoverPreviewSoon();
               }}
               onClick={() => {
-                suppressedPreviewCardIndexRef.current =
-                  previewSourceIndexRef.current;
+                suppressedPreviewCardIndexRef.current = previewSourceIndexRef.current;
                 clearPreviewOpenTimeout();
                 clearPreviewHideTimeout();
                 setHoveredSceneThumb(null);
               }}
               onKeyDown={(event) => {
-                if (
-                  event.key === "Escape" ||
-                  event.key === "Enter" ||
-                  event.key === " "
-                ) {
+                if (event.key === "Escape" || event.key === "Enter" || event.key === " ") {
                   event.preventDefault();
-                  suppressedPreviewCardIndexRef.current =
-                    previewSourceIndexRef.current;
+                  suppressedPreviewCardIndexRef.current = previewSourceIndexRef.current;
                   clearPreviewOpenTimeout();
                   clearPreviewHideTimeout();
                   setHoveredSceneThumb(null);
                 }
-              }}>
+              }}
+            >
               {hoveredSceneThumb.isVideo ? (
-                <video
-                  src={hoveredSceneThumb.url}
-                  autoPlay
-                  loop
-                  muted
-                  playsInline
-                />
+                <video src={hoveredSceneThumb.url} autoPlay loop muted playsInline />
               ) : (
                 <img
                   src={hoveredSceneThumb.url}
@@ -4057,7 +3754,8 @@ function App() {
               <Typography
                 variant="caption"
                 className="import-summary-heading"
-                id="import-summary-heading">
+                id="import-summary-heading"
+              >
                 What to import
               </Typography>
               <Box className="import-chips">
@@ -4104,9 +3802,8 @@ function App() {
               </Box>
               {!isContextMenuMode && !hasMapWorkflowSources && (
                 <Typography variant="caption" className="help-text">
-                  No map image in this file. Open the scene that has the map
-                  and add the walls there, or right-click the map and choose
-                  Import Walls.
+                  No map image in this file. Open the scene that has the map and add the walls
+                  there, or right-click the map and choose Import Walls.
                 </Typography>
               )}
               {nothingEnabledToImport && (
@@ -4123,9 +3820,7 @@ function App() {
                 {!isContextMenuMode && includeMapImages && hasImage && (
                   <>
                     <FormControl fullWidth size="small">
-                      <InputLabel id="compression-mode-label">
-                        Your Owlbear plan
-                      </InputLabel>
+                      <InputLabel id="compression-mode-label">Your Owlbear plan</InputLabel>
                       <Select
                         labelId="compression-mode-label"
                         label="Your Owlbear plan"
@@ -4135,17 +3830,14 @@ function App() {
                           setCompressionMode(nextMode);
                           storeCompressionMode(nextMode);
                         }}
-                        disabled={isLoading}>
-                        <MenuItem
-                          value="standard"
-                          disabled={videoCompressionBlocked}>
+                        disabled={isLoading}
+                      >
+                        <MenuItem value="standard" disabled={videoCompressionBlocked}>
                           {selectedInputIsVideo
                             ? "Nestling · fit to 50 MB"
                             : "Nestling or Fledgling · fit to 25 MB"}
                         </MenuItem>
-                        <MenuItem
-                          value="high"
-                          disabled={videoCompressionBlocked}>
+                        <MenuItem value="high" disabled={videoCompressionBlocked}>
                           {selectedInputIsVideo
                             ? "Fledgling or Bestling · fit to 100 MB"
                             : "Bestling · fit to 50 MB"}
@@ -4174,7 +3866,8 @@ function App() {
                         if (next) setMultiSceneMode(next);
                       }}
                       aria-label="How to create scenes"
-                      disabled={isLoading}>
+                      disabled={isLoading}
+                    >
                       <ToggleButton value="combine">One combined scene</ToggleButton>
                       <ToggleButton value="separate">One scene each</ToggleButton>
                     </ToggleButtonGroup>
@@ -4204,57 +3897,47 @@ function App() {
                 )}
 
                 <Button
-                  onClick={() =>
-                    setShowAdvancedOptions((previous) => !previous)
-                  }
+                  onClick={() => setShowAdvancedOptions((previous) => !previous)}
                   disabled={isLoading}
                   variant="text"
                   size="small"
                   aria-expanded={showAdvancedOptions}
-                  sx={{ alignSelf: "flex-start", px: 0.5 }}>
-                  {showAdvancedOptions
-                    ? "Hide advanced settings"
-                    : "Show advanced settings"}
+                  sx={{ alignSelf: "flex-start", px: 0.5 }}
+                >
+                  {showAdvancedOptions ? "Hide advanced settings" : "Show advanced settings"}
                 </Button>
 
                 {showAdvancedOptions && (
                   <Stack className="advanced-video-options" spacing={1}>
                     {isContextMenuMode && contextHasMultiMapScene && (
                       <Box className="advanced-option-group">
-                        <Typography
-                          variant="caption"
-                          className="advanced-option-group-heading">
+                        <Typography variant="caption" className="advanced-option-group-heading">
                           Context multi-map behavior
                         </Typography>
                         <Stack spacing={0.8}>
                           <FormControl fullWidth size="small">
-                            <InputLabel id="context-multi-map-mode-label">
-                              Import mode
-                            </InputLabel>
+                            <InputLabel id="context-multi-map-mode-label">Import mode</InputLabel>
                             <Select
                               labelId="context-multi-map-mode-label"
                               label="Import mode"
                               value={contextMultiMapImportMode}
                               onChange={(event) =>
                                 setContextMultiMapImportMode(
-                                  event.target
-                                    .value as ContextMultiMapImportMode,
+                                  event.target.value as ContextMultiMapImportMode,
                                 )
                               }
-                              disabled={isLoading}>
-                              <MenuItem value="selected-only">
-                                Selected map only (default)
-                              </MenuItem>
+                              disabled={isLoading}
+                            >
+                              <MenuItem value="selected-only">Selected map only (default)</MenuItem>
                               <MenuItem value="full-rooted">
                                 Entire Foundry scene aligned here
                               </MenuItem>
                             </Select>
                           </FormControl>
                           <Typography variant="caption" className="help-text">
-                            The default imports only features belonging to the
-                            matching map. The entire-scene option preserves all
-                            Foundry positions using this map as the alignment
-                            root.
+                            The default imports only features belonging to the matching map. The
+                            entire-scene option preserves all Foundry positions using this map as
+                            the alignment root.
                           </Typography>
                         </Stack>
                       </Box>
@@ -4266,9 +3949,7 @@ function App() {
                         shouldShowLayoutControls ||
                         (includeMapImages && hasMapWorkflowSources)) && (
                         <Box className="advanced-option-group">
-                          <Typography
-                            variant="caption"
-                            className="advanced-option-group-heading">
+                          <Typography variant="caption" className="advanced-option-group-heading">
                             Map setup
                           </Typography>
                           <Stack spacing={0.8}>
@@ -4282,58 +3963,38 @@ function App() {
                                   label="When adding to the current scene"
                                   value={mapPlacementMode}
                                   onChange={(e) =>
-                                    setMapPlacementMode(
-                                      e.target.value as MapPlacementMode,
-                                    )
+                                    setMapPlacementMode(e.target.value as MapPlacementMode)
                                   }
-                                  disabled={isLoading}>
-                                  <MenuItem value="RIGHT">
-                                    Place right of existing
-                                  </MenuItem>
-                                  <MenuItem value="BELOW">
-                                    Place below existing
-                                  </MenuItem>
-                                  <MenuItem value="ORIGIN">
-                                    Place at origin
-                                  </MenuItem>
+                                  disabled={isLoading}
+                                >
+                                  <MenuItem value="RIGHT">Place right of existing</MenuItem>
+                                  <MenuItem value="BELOW">Place below existing</MenuItem>
+                                  <MenuItem value="ORIGIN">Place at origin</MenuItem>
                                 </Select>
                               </FormControl>
                             )}
                             {shouldShowLayoutControls && (
                               <>
                                 <FormControl fullWidth size="small">
-                                  <InputLabel id="layout-mode-label">
-                                    Layout
-                                  </InputLabel>
+                                  <InputLabel id="layout-mode-label">Layout</InputLabel>
                                   <Select
                                     labelId="layout-mode-label"
                                     label="Layout"
                                     value={layoutMode}
-                                    onChange={(e) =>
-                                      setLayoutMode(
-                                        e.target.value as MapLayoutMode,
-                                      )
-                                    }
-                                    disabled={isLoading}>
-                                    <MenuItem value="GRID">
-                                      Grid (auto columns)
-                                    </MenuItem>
+                                    onChange={(e) => setLayoutMode(e.target.value as MapLayoutMode)}
+                                    disabled={isLoading}
+                                  >
+                                    <MenuItem value="GRID">Grid (auto columns)</MenuItem>
                                     <MenuItem value="ROW">Single row</MenuItem>
-                                    <MenuItem value="COLUMN">
-                                      Single column
-                                    </MenuItem>
-                                    <MenuItem value="STACK">
-                                      Stacked on top of each other
-                                    </MenuItem>
+                                    <MenuItem value="COLUMN">Single column</MenuItem>
+                                    <MenuItem value="STACK">Stacked on top of each other</MenuItem>
                                   </Select>
                                 </FormControl>
                                 <TextField
                                   type="number"
                                   label="Minimum Spacing (px, optional)"
                                   value={layoutSpacing}
-                                  onChange={(e) =>
-                                    setLayoutSpacing(e.target.value)
-                                  }
+                                  onChange={(e) => setLayoutSpacing(e.target.value)}
                                   slotProps={{ htmlInput: { min: 0, step: 1 } }}
                                   placeholder="One grid size"
                                   helperText="Minimum free space between maps. Leave empty to default to one grid square."
@@ -4346,9 +4007,7 @@ function App() {
                                     <Checkbox
                                       size="small"
                                       checked={snapToGrid}
-                                      onChange={(e) =>
-                                        setSnapToGrid(e.target.checked)
-                                      }
+                                      onChange={(e) => setSnapToGrid(e.target.checked)}
                                       disabled={isLoading}
                                     />
                                   }
@@ -4358,9 +4017,7 @@ function App() {
                                   type="number"
                                   label="Scale (%)"
                                   value={layoutScalePercent}
-                                  onChange={(e) =>
-                                    setLayoutScalePercent(e.target.value)
-                                  }
+                                  onChange={(e) => setLayoutScalePercent(e.target.value)}
                                   slotProps={{ htmlInput: { min: 10, step: 5 } }}
                                   size="small"
                                   fullWidth
@@ -4374,9 +4031,7 @@ function App() {
                                   <Checkbox
                                     size="small"
                                     checked={lockImportedMaps}
-                                    onChange={(e) =>
-                                      setLockImportedMaps(e.target.checked)
-                                    }
+                                    onChange={(e) => setLockImportedMaps(e.target.checked)}
                                     disabled={isLoading}
                                   />
                                 }
@@ -4389,16 +4044,12 @@ function App() {
 
                     {hasLightImportSources && includeImportedLights && (
                       <Box className="advanced-option-group">
-                        <Typography
-                          variant="caption"
-                          className="advanced-option-group-heading">
+                        <Typography variant="caption" className="advanced-option-group-heading">
                           Lighting
                         </Typography>
                         <Stack spacing={0.8}>
                           <FormControl fullWidth size="small">
-                            <InputLabel id="light-visibility-type-label">
-                              Light behavior
-                            </InputLabel>
+                            <InputLabel id="light-visibility-type-label">Light behavior</InputLabel>
                             <Select
                               labelId="light-visibility-type-label"
                               label="Light behavior"
@@ -4414,48 +4065,36 @@ function App() {
                               }
                               onChange={(e) =>
                                 setImportedLightType(
-                                  e.target.value as
-                                    | "AUTO"
-                                    | "PRIMARY"
-                                    | "SECONDARY"
-                                    | "AUXILIARY",
+                                  e.target.value as "AUTO" | "PRIMARY" | "SECONDARY" | "AUXILIARY",
                                 )
                               }
-                              disabled={isLoading}>
+                              disabled={isLoading}
+                            >
                               <MenuItem value="AUTO">
                                 Auto: based on data, fallback Secondary
                               </MenuItem>
                               <MenuItem value="SECONDARY">
                                 Secondary: visible in line of sight
                               </MenuItem>
-                              <MenuItem value="PRIMARY">
-                                Primary: reveals fog on its own
-                              </MenuItem>
+                              <MenuItem value="PRIMARY">Primary: reveals fog on its own</MenuItem>
                               <MenuItem value="AUXILIARY">
                                 Auxiliary: won’t activate secondary lights
                               </MenuItem>
                             </Select>
                           </FormControl>
                           <FormControl fullWidth size="small">
-                            <InputLabel id="light-shadow-detail-label">
-                              Light shadow
-                            </InputLabel>
+                            <InputLabel id="light-shadow-detail-label">Light shadow</InputLabel>
                             <Select
                               labelId="light-shadow-detail-label"
                               label="Light shadow"
                               value={lightShadowDetail}
                               onChange={(e) =>
-                                setLightShadowDetail(
-                                  e.target.value as "fast" | "obr-default",
-                                )
+                                setLightShadowDetail(e.target.value as "fast" | "obr-default")
                               }
-                              disabled={isLoading}>
-                              <MenuItem value="fast">
-                                Hard (better performance)
-                              </MenuItem>
-                              <MenuItem value="obr-default">
-                                Soft (OBR default)
-                              </MenuItem>
+                              disabled={isLoading}
+                            >
+                              <MenuItem value="fast">Hard (better performance)</MenuItem>
+                              <MenuItem value="obr-default">Soft (OBR default)</MenuItem>
                             </Select>
                           </FormControl>
                           <FormControlLabel
@@ -4463,9 +4102,7 @@ function App() {
                               <Checkbox
                                 size="small"
                                 checked={useSoftEdgesForLights}
-                                onChange={(e) =>
-                                  setUseSoftEdgesForLights(e.target.checked)
-                                }
+                                onChange={(e) => setUseSoftEdgesForLights(e.target.checked)}
                                 disabled={isLoading}
                               />
                             }
@@ -4477,9 +4114,7 @@ function App() {
 
                     {!isContextMenuMode && includeMapImages && hasImage && (
                       <Box className="advanced-option-group">
-                        <Typography
-                          variant="caption"
-                          className="advanced-option-group-heading">
+                        <Typography variant="caption" className="advanced-option-group-heading">
                           Media
                         </Typography>
                         <Stack spacing={0.8}>
@@ -4488,17 +4123,15 @@ function App() {
                             label="Max resolution (optional)"
                             slotProps={{ htmlInput: { min: 0, step: 1 } }}
                             value={maxResolutionDimension}
-                            onChange={(e) =>
-                              setMaxResolutionDimension(e.target.value)
-                            }
+                            onChange={(e) => setMaxResolutionDimension(e.target.value)}
                             placeholder="e.g. 1920"
                             disabled={isLoading || videoCompressionBlocked}
                             size="small"
                             fullWidth
                           />
                           <Typography variant="caption" className="help-text">
-                            Limits the longest side in pixels for both images
-                            and videos. Leave empty to keep original resolution.
+                            Limits the longest side in pixels for both images and videos. Leave
+                            empty to keep original resolution.
                           </Typography>
                           {selectedInputIsVideo && (
                             <>
@@ -4511,82 +4144,60 @@ function App() {
                                   label="Preferred Video Codec"
                                   value={preferredVideoCodec}
                                   onChange={(e) =>
-                                    setPreferredVideoCodec(
-                                      e.target.value as VideoCodecPreference,
-                                    )
+                                    setPreferredVideoCodec(e.target.value as VideoCodecPreference)
                                   }
-                                  disabled={
-                                    isLoading || videoCompressionBlocked
-                                  }>
-                                  <MenuItem value="auto">
-                                    Auto (AV1 - H.265 - VP9 - H.264)
-                                  </MenuItem>
+                                  disabled={isLoading || videoCompressionBlocked}
+                                >
+                                  <MenuItem value="auto">Auto (AV1 - H.265 - VP9 - H.264)</MenuItem>
                                   <MenuItem
                                     value="vp9"
                                     disabled={
-                                      !!browserCodecAvailability &&
-                                      !browserCodecAvailability.vp9
-                                    }>
-                                    {browserCodecAvailability &&
-                                    !browserCodecAvailability.vp9
+                                      !!browserCodecAvailability && !browserCodecAvailability.vp9
+                                    }
+                                  >
+                                    {browserCodecAvailability && !browserCodecAvailability.vp9
                                       ? "VP9/WebM (not available in current browser)"
                                       : "VP9/WebM"}
                                   </MenuItem>
                                   <MenuItem
                                     value="av1"
                                     disabled={
-                                      !!browserCodecAvailability &&
-                                      !browserCodecAvailability.av1
-                                    }>
-                                    {browserCodecAvailability &&
-                                    !browserCodecAvailability.av1
+                                      !!browserCodecAvailability && !browserCodecAvailability.av1
+                                    }
+                                  >
+                                    {browserCodecAvailability && !browserCodecAvailability.av1
                                       ? "AV1 (not available in current browser)"
                                       : "AV1 (maximum compression)"}
                                   </MenuItem>
                                   <MenuItem
                                     value="h265"
                                     disabled={
-                                      !!browserCodecAvailability &&
-                                      !browserCodecAvailability.h265
-                                    }>
-                                    {browserCodecAvailability &&
-                                    !browserCodecAvailability.h265
+                                      !!browserCodecAvailability && !browserCodecAvailability.h265
+                                    }
+                                  >
+                                    {browserCodecAvailability && !browserCodecAvailability.h265
                                       ? "H.265/HEVC (not available in current browser)"
                                       : "H.265/HEVC (high efficiency)"}
                                   </MenuItem>
                                   <MenuItem
                                     value="h264"
                                     disabled={
-                                      !!browserCodecAvailability &&
-                                      !browserCodecAvailability.h264
-                                    }>
-                                    {browserCodecAvailability &&
-                                    !browserCodecAvailability.h264
+                                      !!browserCodecAvailability && !browserCodecAvailability.h264
+                                    }
+                                  >
+                                    {browserCodecAvailability && !browserCodecAvailability.h264
                                       ? "H.264 (not available in current browser)"
                                       : "H.264 (maximum compatibility)"}
                                   </MenuItem>
                                 </Select>
                               </FormControl>
                               {browserCodecAvailability && (
-                                <Typography
-                                  variant="caption"
-                                  className="help-text">
+                                <Typography variant="caption" className="help-text">
                                   Browser codec availability: AV1
-                                  {browserCodecAvailability.av1
-                                    ? " yes"
-                                    : " no"}
-                                  , H.265
-                                  {browserCodecAvailability.h265
-                                    ? " yes"
-                                    : " no"}
-                                  , VP9
-                                  {browserCodecAvailability.vp9
-                                    ? " yes"
-                                    : " no"}
-                                  , H.264
-                                  {browserCodecAvailability.h264
-                                    ? " yes"
-                                    : " no"}
+                                  {browserCodecAvailability.av1 ? " yes" : " no"}, H.265
+                                  {browserCodecAvailability.h265 ? " yes" : " no"}, VP9
+                                  {browserCodecAvailability.vp9 ? " yes" : " no"}, H.264
+                                  {browserCodecAvailability.h264 ? " yes" : " no"}
                                 </Typography>
                               )}
                               <FormControlLabel
@@ -4594,12 +4205,8 @@ function App() {
                                   <Checkbox
                                     size="small"
                                     checked={removeVideoAudio}
-                                    onChange={(e) =>
-                                      setRemoveVideoAudio(e.target.checked)
-                                    }
-                                    disabled={
-                                      isLoading || videoCompressionBlocked
-                                    }
+                                    onChange={(e) => setRemoveVideoAudio(e.target.checked)}
+                                    disabled={isLoading || videoCompressionBlocked}
                                   />
                                 }
                                 label="Remove audio track"
@@ -4609,12 +4216,8 @@ function App() {
                                   <Checkbox
                                     size="small"
                                     checked={forceVideoTranscode}
-                                    onChange={(e) =>
-                                      setForceVideoTranscode(e.target.checked)
-                                    }
-                                    disabled={
-                                      isLoading || videoCompressionBlocked
-                                    }
+                                    onChange={(e) => setForceVideoTranscode(e.target.checked)}
+                                    disabled={isLoading || videoCompressionBlocked}
                                   />
                                 }
                                 label="Transcode anyway when already under size limit"
@@ -4631,7 +4234,11 @@ function App() {
           )}
 
           {selectionReview && (
-            <Box className="options notice-card" role="alertdialog" aria-labelledby="selection-review-title">
+            <Box
+              className="options notice-card"
+              role="alertdialog"
+              aria-labelledby="selection-review-title"
+            >
               <Typography variant="subtitle2" sx={{ mb: 0.5 }} id="selection-review-title">
                 {selectionReview.review.missing.length > 0
                   ? `${pluralize(selectionReview.review.missing.length, "map")} ${selectionReview.review.missing.length === 1 ? "wasn't" : "weren't"} picked`
@@ -4674,7 +4281,8 @@ function App() {
                 {selectionReview.review.missing.length > 0 && (
                   <Button
                     variant="contained"
-                    onClick={() => answerSelectionReview({ action: "pick-missing" })}>
+                    onClick={() => answerSelectionReview({ action: "pick-missing" })}
+                  >
                     Pick Missing Maps
                   </Button>
                 )}
@@ -4685,17 +4293,17 @@ function App() {
                       action: "continue",
                       includeExtra: includeExtraPicks,
                     })
-                  }>
-                  {selectionReview.review.missing.length > 0
-                    ? "Continue Without Them"
-                    : "Continue"}
+                  }
+                >
+                  {selectionReview.review.missing.length > 0 ? "Continue Without Them" : "Continue"}
                 </Button>
                 <Button
                   variant="text"
                   color="inherit"
                   size="small"
                   sx={{ alignSelf: "flex-start" }}
-                  onClick={() => answerSelectionReview({ action: "cancel" })}>
+                  onClick={() => answerSelectionReview({ action: "cancel" })}
+                >
                   Cancel
                 </Button>
               </Stack>
@@ -4705,15 +4313,11 @@ function App() {
           {uploadProgress !== null && !selectionReview && (
             <Box className="compression-progress" role="status">
               {mapFileProgress && mapFileProgress.totalFiles > 1 && (
-                <Typography
-                  className="compression-progress-label"
-                  variant="caption">
+                <Typography className="compression-progress-label" variant="caption">
                   {`File ${mapFileProgress.currentFile} of ${mapFileProgress.totalFiles} (${mapFileProgress.remainingFiles} remaining): ${mapFileProgress.fileName}`}
                 </Typography>
               )}
-              <Typography
-                className="compression-progress-label"
-                variant="caption">
+              <Typography className="compression-progress-label" variant="caption">
                 {selectedInputIsVideo
                   ? `${compressionStage ?? "Compressing video"} (${uploadProgress}%)`
                   : (compressionStage ?? "Compressing image…")}
@@ -4736,7 +4340,8 @@ function App() {
                   compressionAbortRef.current?.abort();
                   setUploadProgress(null);
                   setCompressionStage(null);
-                }}>
+                }}
+              >
                 Cancel Compression
               </Button>
             </Box>
@@ -4760,7 +4365,8 @@ function App() {
                         forceSelectionPrompt: true,
                       })
                     }
-                    disabled={isLoading || !mapSelectionToken}>
+                    disabled={isLoading || !mapSelectionToken}
+                  >
                     Pick again
                   </Button>
                   <Button
@@ -4776,7 +4382,8 @@ function App() {
                       isLoading ||
                       selectedSourceCount === 0 ||
                       (availableScenes.length > 0 && !selectedSceneHasMap)
-                    }>
+                    }
+                  >
                     Upload again
                   </Button>
                   <Button
@@ -4785,7 +4392,8 @@ function App() {
                     size="small"
                     sx={{ minWidth: "auto", px: 1 }}
                     onClick={resetMapWorkflowState}
-                    disabled={isLoading}>
+                    disabled={isLoading}
+                  >
                     Forget
                   </Button>
                 </Box>
@@ -4794,113 +4402,107 @@ function App() {
 
           {isLoading && uploadProgress === null && (
             <Box className="busy-status" role="status">
-              <Typography
-                className="compression-progress-label"
-                variant="caption">
+              <Typography className="compression-progress-label" variant="caption">
                 {busyLabel ?? "Preparing…"}
               </Typography>
               <LinearProgress
                 aria-label={busyLabel ?? "Preparing"}
                 sx={{ height: 4, borderRadius: 999 }}
               />
-              {busyLabel !== UPLOADING_BUSY_LABEL &&
-                busyLabel !== ADDING_BUSY_LABEL && (
-                  <Button
-                    variant="text"
-                    color="inherit"
-                    size="small"
-                    sx={{ alignSelf: "flex-start", px: 0.5 }}
-                    onClick={() => {
-                      cancelFileLoad();
-                      compressionAbortRef.current?.abort();
-                      setUploadProgress(null);
-                      setCompressionStage(null);
-                    }}>
-                    Cancel
-                  </Button>
-                )}
+              {busyLabel !== UPLOADING_BUSY_LABEL && busyLabel !== ADDING_BUSY_LABEL && (
+                <Button
+                  variant="text"
+                  color="inherit"
+                  size="small"
+                  sx={{ alignSelf: "flex-start", px: 0.5 }}
+                  onClick={() => {
+                    cancelFileLoad();
+                    compressionAbortRef.current?.abort();
+                    setUploadProgress(null);
+                    setCompressionStage(null);
+                  }}
+                >
+                  Cancel
+                </Button>
+              )}
             </Box>
           )}
 
           {hasLoadedSource && (
-          <Stack
-            className="actions"
-            direction={{ xs: "column", sm: "row" }}
-            spacing={1}>
-            {!isContextMenuMode && uploadProgress === null && canCreateNewScene && (
-              <Button
-                onClick={handleCreateSceneDestination}
-                variant="contained"
-                disabled={isLoading}>
-                {createSceneButtonLabel}
-              </Button>
-            )}
-
-            {!isContextMenuMode && uploadProgress === null && (
-              <Button
-                onClick={handleImportToCurrentScene}
-                variant={canCreateNewScene ? "outlined" : "contained"}
-                disabled={isLoading || !canImportToCurrentScene}>
-                {importToCurrentButtonLabel}
-              </Button>
-            )}
-
-            {isContextMenuMode && uploadProgress === null && (
-              <>
+            <Stack className="actions" direction={{ xs: "column", sm: "row" }} spacing={1}>
+              {!isContextMenuMode && uploadProgress === null && canCreateNewScene && (
                 <Button
-                  onClick={handleAddWallsToCurrentScene}
+                  onClick={handleCreateSceneDestination}
                   variant="contained"
-                  fullWidth
-                  disabled={
-                    (!selectedFile && availableScenes.length === 0) ||
-                    isLoading ||
-                    (!includeWallsWithMaps &&
-                      !includeImportedDrawings &&
-                      !includeImportedLights) ||
-                    (!!contextFoundryPlan &&
-                      contextFoundryPlan.maps.length > 0 &&
-                      (!contextAnchorMapId || !resolvedContextLogicalMapId)) ||
-                    (availableScenes.length > 0 &&
-                      !selectedSceneHasEnabledFogData)
-                  }>
-                  {!!contextFoundryPlan &&
-                        contextFoundryPlan.maps.length > 0 &&
-                        !contextAnchorMapId
-                      ? "Re-open From Target Map"
-                    : contextNeedsLogicalMapChoice
-                      ? "Choose Matching Map"
-                    : !includeWallsWithMaps &&
-                        !includeImportedDrawings &&
-                        !includeImportedLights
-                      ? "Enable Walls/Doors, Drawings, or Lights"
-                    : availableScenes.length > 0 &&
-                          !selectedSceneHasEnabledFogData
-                        ? includeWallsWithMaps &&
-                          includeImportedDrawings &&
-                          includeImportedLights
-                          ? "No Fog Data In Selected Scene"
-                          : includeWallsWithMaps && includeImportedDrawings
-                            ? "No Walls/Doors/Drawings In Selected Scene"
-                            : includeWallsWithMaps && includeImportedLights
-                              ? "No Walls/Doors/Lights In Selected Scene"
-                              : includeImportedDrawings && includeImportedLights
-                                ? "No Drawings/Lights In Selected Scene"
-                                : includeWallsWithMaps
-                                  ? "No Walls/Doors In Selected Scene"
-                                  : includeImportedDrawings
-                                    ? "No Drawings In Selected Scene"
-                                    : "No Lights In Selected Scene"
-                        : contextHasMultiMapScene &&
-                            contextMultiMapImportMode === "full-rooted"
-                          ? "Import Entire Scene"
-                        : contextAnchorMapName
-                          ? `Add to ${contextAnchorMapName}`
-                          : "Add to Selected Map"}
+                  disabled={isLoading}
+                >
+                  {createSceneButtonLabel}
                 </Button>
-              </>
-            )}
+              )}
 
-          </Stack>
+              {!isContextMenuMode && uploadProgress === null && (
+                <Button
+                  onClick={handleImportToCurrentScene}
+                  variant={canCreateNewScene ? "outlined" : "contained"}
+                  disabled={isLoading || !canImportToCurrentScene}
+                >
+                  {importToCurrentButtonLabel}
+                </Button>
+              )}
+
+              {isContextMenuMode && uploadProgress === null && (
+                <>
+                  <Button
+                    onClick={handleAddWallsToCurrentScene}
+                    variant="contained"
+                    fullWidth
+                    disabled={
+                      (!selectedFile && availableScenes.length === 0) ||
+                      isLoading ||
+                      (!includeWallsWithMaps &&
+                        !includeImportedDrawings &&
+                        !includeImportedLights) ||
+                      (!!contextFoundryPlan &&
+                        contextFoundryPlan.maps.length > 0 &&
+                        (!contextAnchorMapId || !resolvedContextLogicalMapId)) ||
+                      (availableScenes.length > 0 && !selectedSceneHasEnabledFogData)
+                    }
+                  >
+                    {!!contextFoundryPlan &&
+                    contextFoundryPlan.maps.length > 0 &&
+                    !contextAnchorMapId
+                      ? "Re-open From Target Map"
+                      : contextNeedsLogicalMapChoice
+                        ? "Choose Matching Map"
+                        : !includeWallsWithMaps &&
+                            !includeImportedDrawings &&
+                            !includeImportedLights
+                          ? "Enable Walls/Doors, Drawings, or Lights"
+                          : availableScenes.length > 0 && !selectedSceneHasEnabledFogData
+                            ? includeWallsWithMaps &&
+                              includeImportedDrawings &&
+                              includeImportedLights
+                              ? "No Fog Data In Selected Scene"
+                              : includeWallsWithMaps && includeImportedDrawings
+                                ? "No Walls/Doors/Drawings In Selected Scene"
+                                : includeWallsWithMaps && includeImportedLights
+                                  ? "No Walls/Doors/Lights In Selected Scene"
+                                  : includeImportedDrawings && includeImportedLights
+                                    ? "No Drawings/Lights In Selected Scene"
+                                    : includeWallsWithMaps
+                                      ? "No Walls/Doors In Selected Scene"
+                                      : includeImportedDrawings
+                                        ? "No Drawings In Selected Scene"
+                                        : "No Lights In Selected Scene"
+                            : contextHasMultiMapScene && contextMultiMapImportMode === "full-rooted"
+                              ? "Import Entire Scene"
+                              : contextAnchorMapName
+                                ? `Add to ${contextAnchorMapName}`
+                                : "Add to Selected Map"}
+                  </Button>
+                </>
+              )}
+            </Stack>
           )}
         </>
       )}

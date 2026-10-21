@@ -90,7 +90,11 @@ export function reassignFeatureCarriers(
     let fallbackIndex: number | undefined;
     for (const index of [...matchedPreparedIndexes].sort((a, b) => a - b)) {
       const entry = prepared[index];
-      if (entry?.groupKey === carrier.groupKey && !entry.carriesFeatures && !reassigned.has(index)) {
+      if (
+        entry?.groupKey === carrier.groupKey &&
+        !entry.carriesFeatures &&
+        !reassigned.has(index)
+      ) {
         fallbackIndex = index;
         break;
       }

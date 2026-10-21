@@ -4,7 +4,8 @@
   box-sizing: border-box;
 }
 
-html, body {
+html,
+body {
   margin: 0;
   padding: 0;
   height: 100%;
@@ -339,7 +340,9 @@ html, body {
   cursor: pointer;
   display: flex;
   flex-direction: column;
-  transition: border-color 0.14s ease, background-color 0.14s ease;
+  transition:
+    border-color 0.14s ease,
+    background-color 0.14s ease;
   contain: layout paint style;
   content-visibility: auto;
   contain-intrinsic-size: 180px 160px;
@@ -351,7 +354,9 @@ html, body {
   box-shadow: inset 0 0 0 1px var(--primary-main, #4a90e2);
 }
 
-.scene-card:hover { border-color: var(--primary-light, #6aa8ef); }
+.scene-card:hover {
+  border-color: var(--primary-light, #6aa8ef);
+}
 
 .scene-card:focus-visible {
   outline: 2px solid var(--primary-light, #6aa8ef);
@@ -404,7 +409,7 @@ html, body {
   font-size: 0.8rem;
   user-select: none;
 }
- 
+
 .video-badge {
   position: absolute;
   top: 6px;

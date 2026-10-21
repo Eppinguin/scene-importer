@@ -90,9 +90,7 @@ const extractTileSourcePath = (tile: unknown): string | null => {
   return null;
 };
 
-export const getFoundrySceneMapImagePaths = (
-  scene: FoundrySceneData,
-): string[] => {
+export const getFoundrySceneMapImagePaths = (scene: FoundrySceneData): string[] => {
   const collectUniquePaths = (values: Array<string | null | undefined>) => {
     const seen = new Set<string>();
     const result: string[] = [];
@@ -117,9 +115,7 @@ export const getFoundrySceneMapImagePaths = (
   return collectUniquePaths([...primaryPaths, ...tilePaths]);
 };
 
-export const getFoundrySceneMapSources = (
-  scene: FoundrySceneData,
-): FoundrySceneMapSource[] => {
+export const getFoundrySceneMapSources = (scene: FoundrySceneData): FoundrySceneMapSource[] => {
   const toFiniteOrUndefined = (value: unknown): number | undefined =>
     typeof value === "number" && Number.isFinite(value) ? value : undefined;
   const normalizePath = (path: string | null | undefined): string | null => {
@@ -155,14 +151,8 @@ export const getFoundrySceneMapSources = (
   const background = scene.background;
   const shiftX = toFiniteOrUndefined(scene.shiftX);
   const shiftY = toFiniteOrUndefined(scene.shiftY);
-  const offsetX =
-    shiftX && shiftX !== 0
-      ? shiftX
-      : toFiniteOrUndefined(background?.offsetX);
-  const offsetY =
-    shiftY && shiftY !== 0
-      ? shiftY
-      : toFiniteOrUndefined(background?.offsetY);
+  const offsetX = shiftX && shiftX !== 0 ? shiftX : toFiniteOrUndefined(background?.offsetX);
+  const offsetY = shiftY && shiftY !== 0 ? shiftY : toFiniteOrUndefined(background?.offsetY);
   // Tiles and walls use full scene coordinates, which include Foundry's
   // padding around the background. Place the background in the same frame.
   const gridSize =
@@ -230,9 +220,7 @@ export const getFoundrySceneMapSources = (
         sort: toFiniteOrUndefined(placementSource.sort),
         elevation: toFiniteOrUndefined(placementSource.elevation),
         orderIndex: tileIndex,
-        zIndex:
-          toFiniteOrUndefined(placementSource.z) ??
-          toFiniteOrUndefined(placementSource.sort),
+        zIndex: toFiniteOrUndefined(placementSource.z) ?? toFiniteOrUndefined(placementSource.sort),
         targetWidth: toFiniteOrUndefined(placementSource.width),
         targetHeight: toFiniteOrUndefined(placementSource.height),
         rotation: toFiniteOrUndefined(placementSource.rotation),
@@ -246,11 +234,7 @@ export const getFoundrySceneMapSources = (
 };
 
 const normalizeZipPath = (path: string): string =>
-  path
-    .replace(/\\/g, "/")
-    .replace(/^\.\//, "")
-    .replace(/^\//, "")
-    .replace(/\/+/g, "/");
+  path.replace(/\\/g, "/").replace(/^\.\//, "").replace(/^\//, "").replace(/\/+/g, "/");
 
 const findLevelDbFilesForPack = (zip: JSZip, packPath: string): string[] => {
   const allPaths = Object.keys(zip.files);
@@ -265,17 +249,12 @@ const findLevelDbFilesForPack = (zip: JSZip, packPath: string): string[] => {
     }
 
     const lastSlash = normalizedPackPath.lastIndexOf("/");
-    const baseName =
-      lastSlash >= 0
-        ? normalizedPackPath.slice(lastSlash + 1)
-        : normalizedPackPath;
+    const baseName = lastSlash >= 0 ? normalizedPackPath.slice(lastSlash + 1) : normalizedPackPath;
     if (baseName.toLowerCase().endsWith(".db")) {
       const trimmedBase = baseName.slice(0, -3);
       candidateRoots.add(trimmedBase);
       if (lastSlash >= 0) {
-        candidateRoots.add(
-          `${normalizedPackPath.slice(0, lastSlash + 1)}${trimmedBase}`,
-        );
+        candidateRoots.add(`${normalizedPackPath.slice(0, lastSlash + 1)}${trimmedBase}`);
       }
     }
   }
@@ -290,8 +269,7 @@ const findLevelDbFilesForPack = (zip: JSZip, packPath: string): string[] => {
 
     return normalizedCandidates.some(
       (candidate) =>
-        normalizedPath.startsWith(candidate) ||
-        normalizedPath.includes(`/${candidate}`),
+        normalizedPath.startsWith(candidate) || normalizedPath.includes(`/${candidate}`),
     );
   });
 
@@ -311,10 +289,7 @@ const parseJsonLineDocs = (content: string): unknown[] =>
       }
     });
 
-const loadLdbBuffers = async (
-  zip: JSZip,
-  ldbPaths: string[],
-): Promise<ArrayBuffer[]> =>
+const loadLdbBuffers = async (zip: JSZip, ldbPaths: string[]): Promise<ArrayBuffer[]> =>
   Promise.all(
     ldbPaths
       .map((path) => zip.file(path))
@@ -333,13 +308,8 @@ const addFoundrySceneCandidate = (
   if (!isFoundryVTTData(candidate)) return;
   const scene = candidate as FoundrySceneData;
   const sceneName =
-    typeof scene.name === "string" && scene.name.trim().length > 0
-      ? scene.name
-      : "Unnamed Scene";
-  const sceneId =
-    typeof scene._id === "string" && scene._id.trim().length > 0
-      ? scene._id
-      : null;
+    typeof scene.name === "string" && scene.name.trim().length > 0 ? scene.name : "Unnamed Scene";
+  const sceneId = typeof scene._id === "string" && scene._id.trim().length > 0 ? scene._id : null;
 
   if (sceneId && seenSceneIds.has(sceneId)) return;
   if (sceneId) seenSceneIds.add(sceneId);
@@ -351,9 +321,7 @@ const addFoundrySceneCandidate = (
   });
 };
 
-const normalizeFoundryFolderCandidate = (
-  candidate: unknown,
-): FoundryFolderMeta | null => {
+const normalizeFoundryFolderCandidate = (candidate: unknown): FoundryFolderMeta | null => {
   if (!candidate || typeof candidate !== "object") return null;
   const raw = candidate as {
     _id?: unknown;
@@ -371,9 +339,7 @@ const normalizeFoundryFolderCandidate = (
   const id = raw._id.trim();
   const parentFolderId = normalizeString(raw.folder);
   const folderSort =
-    typeof raw.sort === "number" && Number.isFinite(raw.sort)
-      ? raw.sort
-      : undefined;
+    typeof raw.sort === "number" && Number.isFinite(raw.sort) ? raw.sort : undefined;
   const folderType = normalizeString(raw.type) ?? undefined;
 
   return {
@@ -497,9 +463,7 @@ export async function extractScenesFromFoundryZip(
   if (moduleJson && Array.isArray(moduleJson.packs)) {
     for (const pack of moduleJson.packs) {
       if (
-        (pack.type === "Scene" ||
-          pack.type === "Adventure" ||
-          pack.type === "Folder") &&
+        (pack.type === "Scene" || pack.type === "Adventure" || pack.type === "Folder") &&
         pack.path
       ) {
         const packType = pack.type as PackType;
@@ -572,12 +536,7 @@ export async function extractScenesFromFoundryZip(
           if (lower.includes("folder")) {
             addFoldersFromDocs(folders, seenFolderIds, docs);
           }
-          addScenesFromDocs(
-            scenes,
-            seenSceneIds,
-            docs,
-            fileSource,
-          );
+          addScenesFromDocs(scenes, seenSceneIds, docs, fileSource);
         }
       }
     }

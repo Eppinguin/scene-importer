@@ -41,7 +41,10 @@ const normalizeFolderId = (value: string | null | undefined): string | null => {
 const toFoundrySortValue = (value: unknown): number =>
   typeof value === "number" && Number.isFinite(value) ? value : 0;
 
-const compareByFoundrySortAndName = (a: { sort?: number; name: string }, b: { sort?: number; name: string }): number => {
+const compareByFoundrySortAndName = (
+  a: { sort?: number; name: string },
+  b: { sort?: number; name: string },
+): number => {
   const sortDelta = toFoundrySortValue(a.sort) - toFoundrySortValue(b.sort);
   if (sortDelta !== 0) return sortDelta;
   return a.name.localeCompare(b.name, undefined, {
@@ -190,10 +193,7 @@ export const groupScenesByFolder = (
 
   const finalizeNode = (node: FoundryGroupedFolderNode): number => {
     sortSceneIndicesInPlace(node.sceneIndices, scenesByIndex);
-    const childCount = node.children.reduce(
-      (total, child) => total + finalizeNode(child),
-      0,
-    );
+    const childCount = node.children.reduce((total, child) => total + finalizeNode(child), 0);
     node.totalSceneCount = node.sceneIndices.length + childCount;
     return node.totalSceneCount;
   };
@@ -230,9 +230,7 @@ export const filterGroupedScenesBySearch = (
     sceneIndices: [...node.sceneIndices],
   });
 
-  const filterNode = (
-    node: FoundryGroupedFolderNode,
-  ): FoundryGroupedFolderNode | null => {
+  const filterNode = (node: FoundryGroupedFolderNode): FoundryGroupedFolderNode | null => {
     const folderMatches = node.name.toLowerCase().includes(normalizedQuery);
     if (folderMatches) {
       return cloneNode(node);

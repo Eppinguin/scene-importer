@@ -1,9 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  buildFoundryScenePlan,
-  selectFoundryLogicalMapFeatures,
-} from "../src/foundryScenePlan.ts";
+import { buildFoundryScenePlan, selectFoundryLogicalMapFeatures } from "../src/foundryScenePlan.ts";
 
 const tile = (id, x, y, width, height, path, extra = {}) => ({
   _id: id,
@@ -41,9 +38,7 @@ test("groups contained overlays and assigns each map's features spatially", () =
   for (let index = 0; index < 5; index++) {
     const x = index * 1000;
     tiles.push(tile(`base-${index}`, x, 0, 1000, 1000, `base-${index}.webp`));
-    tiles.push(
-      tile(`overlay-${index}`, x + 300, 300, 300, 300, `overlay-${index}.webp`),
-    );
+    tiles.push(tile(`overlay-${index}`, x + 300, 300, 300, 300, `overlay-${index}.webp`));
     walls.push(wall(x + 100, 100, x + 900, 100));
   }
   tiles.push(tile("decoration", 5600, 0, 100, 100, "sign.webp"));
@@ -59,7 +54,10 @@ test("groups contained overlays and assigns each map's features spatially", () =
     plan.maps.map((map) => map.wallIndexes.length),
     [1, 1, 1, 1, 1],
   );
-  assert.deepEqual(plan.ignoredLayers.map((layer) => layer.id), ["decoration"]);
+  assert.deepEqual(
+    plan.ignoredLayers.map((layer) => layer.id),
+    ["decoration"],
+  );
   assert.deepEqual(plan.ambiguousWallIndexes, []);
   assert.deepEqual(plan.unassignedWallIndexes, []);
 
@@ -106,8 +104,14 @@ test("keeps a small feature-bearing map while ignoring a decorative outlier", ()
     plan.maps.map((map) => map.primaryLayer.id),
     ["main", "cellar"],
   );
-  assert.deepEqual(plan.maps.map((map) => map.wallIndexes.length), [1, 1]);
-  assert.deepEqual(plan.ignoredLayers.map((layer) => layer.id), ["sign"]);
+  assert.deepEqual(
+    plan.maps.map((map) => map.wallIndexes.length),
+    [1, 1],
+  );
+  assert.deepEqual(
+    plan.ignoredLayers.map((layer) => layer.id),
+    ["sign"],
+  );
 });
 
 test("reports genuinely overlapping map ownership as ambiguous", () => {
@@ -124,7 +128,10 @@ test("reports genuinely overlapping map ownership as ambiguous", () => {
 
   assert.equal(plan.maps.length, 2);
   assert.deepEqual(plan.ambiguousWallIndexes, [0]);
-  assert.deepEqual(plan.maps.map((map) => map.wallIndexes.length), [0, 0]);
+  assert.deepEqual(
+    plan.maps.map((map) => map.wallIndexes.length),
+    [0, 0],
+  );
   assert.deepEqual(
     plan.maps.map((map) => map.ambiguousWallIndexes),
     [[0], [0]],
@@ -144,7 +151,10 @@ test("assigns a shared-edge feature deterministically to the right-hand map", ()
   );
 
   assert.deepEqual(plan.ambiguousWallIndexes, []);
-  assert.deepEqual(plan.maps.map((map) => map.wallIndexes.length), [0, 1]);
+  assert.deepEqual(
+    plan.maps.map((map) => map.wallIndexes.length),
+    [0, 1],
+  );
 });
 
 test("uses rotated image footprints when classifying features", () => {
@@ -176,8 +186,7 @@ test("exported scene JSON without _id keeps the original scene id", () => {
     scene({
       _id: undefined,
       _stats: {
-        compendiumSource:
-          "Compendium.some-module.some-pack.Scene.5iGePveSkd0OYUrb",
+        compendiumSource: "Compendium.some-module.some-pack.Scene.5iGePveSkd0OYUrb",
         exportSource: { uuid: "Scene.worldCopyId00000" },
       },
       tiles: [tile("ground", 0, 0, 1000, 1000, "maps/ground.webp")],
@@ -204,16 +213,34 @@ test("interface text above a map is imported, not only used as its label", () =>
     ],
     walls: [wall(100, 100, 900, 100), wall(2100, 100, 2900, 100)],
     drawings: [
-      { x: 300, y: -150, shape: { type: "r", width: 400, height: 100 }, text: "West Wing", interface: true },
-      { x: 2300, y: -150, shape: { type: "r", width: 400, height: 100 }, text: "East Wing", interface: true },
+      {
+        x: 300,
+        y: -150,
+        shape: { type: "r", width: 400, height: 100 },
+        text: "West Wing",
+        interface: true,
+      },
+      {
+        x: 2300,
+        y: -150,
+        shape: { type: "r", width: 400, height: 100 },
+        text: "East Wing",
+        interface: true,
+      },
     ],
   });
   const plan = buildFoundryScenePlan(titled);
-  assert.deepEqual(plan.maps.map((map) => map.label), ["West Wing", "East Wing"]);
+  assert.deepEqual(
+    plan.maps.map((map) => map.label),
+    ["West Wing", "East Wing"],
+  );
   assert.deepEqual(plan.unassignedDrawingIndexes, []);
 
   const west = selectFoundryLogicalMapFeatures(titled, plan.maps[0], "selected-map");
-  assert.deepEqual(west.drawings.map((drawing) => drawing.text), ["West Wing"]);
+  assert.deepEqual(
+    west.drawings.map((drawing) => drawing.text),
+    ["West Wing"],
+  );
   const full = selectFoundryLogicalMapFeatures(titled, plan.maps[0], "full-scene");
   assert.equal(full.drawings.length, 2);
 });

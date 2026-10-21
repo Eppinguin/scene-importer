@@ -1,5 +1,4 @@
-export const FOUNDRY_MAP_IDENTITY_KEY =
-  "com.eppinguin.scene-importer/foundry-map";
+export const FOUNDRY_MAP_IDENTITY_KEY = "com.eppinguin.scene-importer/foundry-map";
 
 export type FoundryMapIdentity = {
   version: 1;
@@ -8,9 +7,7 @@ export type FoundryMapIdentity = {
   layerId: string;
 };
 
-export const readFoundryMapIdentity = (
-  value: unknown,
-): FoundryMapIdentity | null => {
+export const readFoundryMapIdentity = (value: unknown): FoundryMapIdentity | null => {
   if (!value || typeof value !== "object") return null;
   const candidate = value as Partial<FoundryMapIdentity>;
   if (

@@ -1,9 +1,4 @@
-import type {
-  FoundryVTTData,
-  FoundryVTTLight,
-  FoundryVTTWall,
-  UniversalVTT,
-} from "./vttTypes";
+import type { FoundryVTTData, FoundryVTTLight, FoundryVTTWall, UniversalVTT } from "./vttTypes";
 
 export function isFoundryVTTData(data: unknown): data is FoundryVTTData {
   if (!data || typeof data !== "object") return false;
@@ -11,9 +6,7 @@ export function isFoundryVTTData(data: unknown): data is FoundryVTTData {
   const scene = data as Partial<FoundryVTTData>;
   const hasNumericGrid = typeof scene.grid === "number";
   const hasGridObject =
-    typeof scene.grid === "object" &&
-    scene.grid !== null &&
-    "size" in scene.grid;
+    typeof scene.grid === "object" && scene.grid !== null && "size" in scene.grid;
   const isSceneReferenceId = (value: unknown): value is string =>
     typeof value === "string" && value.trim().length > 0;
   const isWallObject = (value: unknown): value is Partial<FoundryVTTWall> =>
@@ -26,16 +19,11 @@ export function isFoundryVTTData(data: unknown): data is FoundryVTTData {
   const hasValidWalls =
     scene.walls === undefined ||
     (Array.isArray(scene.walls) &&
-      scene.walls.every(
-        (wall: unknown) => isSceneReferenceId(wall) || isWallObject(wall),
-      ));
+      scene.walls.every((wall: unknown) => isSceneReferenceId(wall) || isWallObject(wall)));
   const hasValidLights =
     scene.lights === undefined ||
     (Array.isArray(scene.lights) &&
-      scene.lights.every(
-        (light: unknown) =>
-          isSceneReferenceId(light) || isLightObject(light),
-      ));
+      scene.lights.every((light: unknown) => isSceneReferenceId(light) || isLightObject(light)));
 
   return (
     typeof scene.width === "number" &&

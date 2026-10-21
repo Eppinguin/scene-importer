@@ -96,16 +96,11 @@ export const resolveFoundrySceneId = (scene: FoundryVTTData): string =>
   "scene";
 
 const getGridSize = (scene: FoundryVTTData): number => {
-  const value =
-    typeof scene.grid === "object" ? scene.grid.size : Number(scene.grid);
+  const value = typeof scene.grid === "object" ? scene.grid.size : Number(scene.grid);
   return Number.isFinite(value) && value > 0 ? value : 100;
 };
 
-const rotatePoint = (
-  point: FoundryPoint,
-  center: FoundryPoint,
-  degrees: number,
-): FoundryPoint => {
+const rotatePoint = (point: FoundryPoint, center: FoundryPoint, degrees: number): FoundryPoint => {
   if (!Number.isFinite(degrees) || degrees % 360 === 0) return point;
   const radians = (degrees * Math.PI) / 180;
   const cos = Math.cos(radians);
@@ -145,8 +140,7 @@ const signedPolygonArea = (polygon: FoundryPoint[]): number => {
   return area / 2;
 };
 
-const polygonArea = (polygon: FoundryPoint[]): number =>
-  Math.abs(signedPolygonArea(polygon));
+const polygonArea = (polygon: FoundryPoint[]): number => Math.abs(signedPolygonArea(polygon));
 
 const cross = (a: FoundryPoint, b: FoundryPoint, c: FoundryPoint): number =>
   (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
@@ -168,21 +162,12 @@ const lineIntersection = (
   const denominator = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4);
   if (Math.abs(denominator) <= EPSILON) return end;
   return {
-    x:
-      ((x1 * y2 - y1 * x2) * (x3 - x4) -
-        (x1 - x2) * (x3 * y4 - y3 * x4)) /
-      denominator,
-    y:
-      ((x1 * y2 - y1 * x2) * (y3 - y4) -
-        (y1 - y2) * (x3 * y4 - y3 * x4)) /
-      denominator,
+    x: ((x1 * y2 - y1 * x2) * (x3 - x4) - (x1 - x2) * (x3 * y4 - y3 * x4)) / denominator,
+    y: ((x1 * y2 - y1 * x2) * (y3 - y4) - (y1 - y2) * (x3 * y4 - y3 * x4)) / denominator,
   };
 };
 
-const intersectConvexPolygons = (
-  subject: FoundryPoint[],
-  clip: FoundryPoint[],
-): FoundryPoint[] => {
+const intersectConvexPolygons = (subject: FoundryPoint[], clip: FoundryPoint[]): FoundryPoint[] => {
   let output = [...subject];
   const orientation = signedPolygonArea(clip) >= 0 ? 1 : -1;
   for (let index = 0; index < clip.length; index++) {
@@ -193,15 +178,11 @@ const intersectConvexPolygons = (
     if (input.length === 0) break;
     let previous = input[input.length - 1];
     for (const current of input) {
-      const currentInside =
-        orientation * cross(clipStart, clipEnd, current) >= -EPSILON;
-      const previousInside =
-        orientation * cross(clipStart, clipEnd, previous) >= -EPSILON;
+      const currentInside = orientation * cross(clipStart, clipEnd, current) >= -EPSILON;
+      const previousInside = orientation * cross(clipStart, clipEnd, previous) >= -EPSILON;
       if (currentInside) {
         if (!previousInside) {
-          output.push(
-            lineIntersection(previous, current, clipStart, clipEnd),
-          );
+          output.push(lineIntersection(previous, current, clipStart, clipEnd));
         }
         output.push(current);
       } else if (previousInside) {
@@ -213,16 +194,10 @@ const intersectConvexPolygons = (
   return output;
 };
 
-const intersectionArea = (
-  left: FoundryMapFootprint,
-  right: FoundryMapFootprint,
-): number => polygonArea(intersectConvexPolygons(left.polygon, right.polygon));
+const intersectionArea = (left: FoundryMapFootprint, right: FoundryMapFootprint): number =>
+  polygonArea(intersectConvexPolygons(left.polygon, right.polygon));
 
-const pointOnSegment = (
-  point: FoundryPoint,
-  start: FoundryPoint,
-  end: FoundryPoint,
-): boolean => {
+const pointOnSegment = (point: FoundryPoint, start: FoundryPoint, end: FoundryPoint): boolean => {
   if (Math.abs(cross(start, end, point)) > EPSILON) return false;
   return (
     point.x >= Math.min(start.x, end.x) - EPSILON &&
@@ -241,8 +216,7 @@ const pointInPolygon = (point: FoundryPoint, polygon: FoundryPoint[]): boolean =
     const crosses =
       currentPoint.y > point.y !== previousPoint.y > point.y &&
       point.x <
-        ((previousPoint.x - currentPoint.x) *
-          (point.y - currentPoint.y)) /
+        ((previousPoint.x - currentPoint.x) * (point.y - currentPoint.y)) /
           (previousPoint.y - currentPoint.y) +
           currentPoint.x;
     if (crosses) inside = !inside;
@@ -259,8 +233,7 @@ const basename = (path: string): string => {
     .trim();
 };
 
-const getTilePath = (tile: FoundryVTTTile): string =>
-  (tile.texture?.src || tile.img || "").trim();
+const getTilePath = (tile: FoundryVTTTile): string => (tile.texture?.src || tile.img || "").trim();
 
 const buildVisualLayers = (scene: FoundryVTTData): FoundryVisualLayer[] => {
   const layers: FoundryVisualLayer[] = [];
@@ -277,13 +250,7 @@ const buildVisualLayers = (scene: FoundryVTTData): FoundryVisualLayer[] => {
       sourceIndex: -1,
       kind: "background",
       path: backgroundPath,
-      footprint: buildFootprint(
-        padX + shiftX,
-        padY + shiftY,
-        scene.width,
-        scene.height,
-        rotation,
-      ),
+      footprint: buildFootprint(padX + shiftX, padY + shiftY, scene.width, scene.height, rotation),
       hidden: false,
       elevation: 0,
       z: 0,
@@ -319,10 +286,7 @@ const buildVisualLayers = (scene: FoundryVTTData): FoundryVisualLayer[] => {
   return layers;
 };
 
-const shouldCompose = (
-  left: FoundryVisualLayer,
-  right: FoundryVisualLayer,
-): boolean => {
+const shouldCompose = (left: FoundryVisualLayer, right: FoundryVisualLayer): boolean => {
   const leftArea = polygonArea(left.footprint.polygon);
   const rightArea = polygonArea(right.footprint.polygon);
   const smallerArea = Math.min(leftArea, rightArea);
@@ -331,9 +295,7 @@ const shouldCompose = (
   return overlap / smallerArea >= COMPOSITION_OVERLAP_RATIO;
 };
 
-const buildLayerGroups = (
-  layers: FoundryVisualLayer[],
-): FoundryVisualLayer[][] => {
+const buildLayerGroups = (layers: FoundryVisualLayer[]): FoundryVisualLayer[][] => {
   const parent = layers.map((_, index) => index);
   const find = (value: number): number => {
     let current = value;
@@ -364,14 +326,9 @@ const buildLayerGroups = (
 };
 
 const layerOrder = (layer: FoundryVisualLayer): number =>
-  layer.elevation * 1_000_000 +
-  layer.z * 1_000 +
-  layer.sort * 10 +
-  layer.orderIndex;
+  layer.elevation * 1_000_000 + layer.z * 1_000 + layer.sort * 10 + layer.orderIndex;
 
-const choosePrimaryLayer = (
-  layers: FoundryVisualLayer[],
-): FoundryVisualLayer =>
+const choosePrimaryLayer = (layers: FoundryVisualLayer[]): FoundryVisualLayer =>
   [...layers].sort((left, right) => {
     const areaDifference =
       polygonArea(right.footprint.polygon) - polygonArea(left.footprint.polygon);
@@ -387,9 +344,7 @@ const wallMidpoint = (wall: FoundryVTTWall): FoundryPoint | null => {
 };
 
 const lightPoint = (light: FoundryVTTLight): FoundryPoint | null =>
-  Number.isFinite(light.x) && Number.isFinite(light.y)
-    ? { x: light.x, y: light.y }
-    : null;
+  Number.isFinite(light.x) && Number.isFinite(light.y) ? { x: light.x, y: light.y } : null;
 
 const drawingPoint = (drawing: FoundryVTTDrawing): FoundryPoint | null => {
   const x = finiteNumber(drawing.x, Number.NaN);
@@ -414,9 +369,7 @@ const countFeatureSupport = (
     return (
       !!point &&
       pointInPolygon(point, footprint.polygon) &&
-      !competingFootprints.some((candidate) =>
-        pointInPolygon(point, candidate.polygon),
-      )
+      !competingFootprints.some((candidate) => pointInPolygon(point, candidate.polygon))
     );
   }).length;
   const lightCount = lights.filter((light) => {
@@ -425,9 +378,7 @@ const countFeatureSupport = (
     return (
       !!point &&
       pointInPolygon(point, footprint.polygon) &&
-      !competingFootprints.some((candidate) =>
-        pointInPolygon(point, candidate.polygon),
-      )
+      !competingFootprints.some((candidate) => pointInPolygon(point, candidate.polygon))
     );
   }).length;
   const drawingCount = drawings.filter((drawing) => {
@@ -438,9 +389,7 @@ const countFeatureSupport = (
     return (
       !!point &&
       pointInPolygon(point, footprint.polygon) &&
-      !competingFootprints.some((candidate) =>
-        pointInPolygon(point, candidate.polygon),
-      )
+      !competingFootprints.some((candidate) => pointInPolygon(point, candidate.polygon))
     );
   }).length;
   return wallCount + lightCount * 2 + drawingCount * 2;
@@ -452,7 +401,10 @@ const buildDraftMaps = (
 ): LogicalMapDraft[] => {
   const drafts = groups.map((layers) => {
     const primaryLayer = choosePrimaryLayer(layers);
-    const sortedLayerIds = layers.map((layer) => layer.id).sort().join("|");
+    const sortedLayerIds = layers
+      .map((layer) => layer.id)
+      .sort()
+      .join("|");
     const sceneId = resolveFoundrySceneId(scene);
     return {
       id: `${sceneId}::logical-map::${sortedLayerIds}`,
@@ -478,15 +430,10 @@ const filterMapDrafts = (
   drafts: LogicalMapDraft[],
 ): { maps: LogicalMapDraft[]; ignored: LogicalMapDraft[] } => {
   if (drafts.length <= 1) return { maps: drafts, ignored: [] };
-  const maxArea = Math.max(
-    ...drafts.map((draft) => polygonArea(draft.footprint.polygon)),
-  );
+  const maxArea = Math.max(...drafts.map((draft) => polygonArea(draft.footprint.polygon)));
   const maps = drafts.filter((draft) => {
     const area = polygonArea(draft.footprint.polygon);
-    return (
-      area >= maxArea * SMALL_LAYER_AREA_RATIO ||
-      draft.featureSupport > 0
-    );
+    return area >= maxArea * SMALL_LAYER_AREA_RATIO || draft.featureSupport > 0;
   });
   if (maps.length === 0) return { maps: drafts, ignored: [] };
   const mapIds = new Set(maps.map((draft) => draft.id));
@@ -509,10 +456,9 @@ const assignPointToMap = (
   }
 
   const hasPositiveOverlap = candidates.some((candidate, index) =>
-    candidates.slice(index + 1).some(
-      (other) =>
-        intersectionArea(candidate.map.footprint, other.map.footprint) > EPSILON,
-    ),
+    candidates
+      .slice(index + 1)
+      .some((other) => intersectionArea(candidate.map.footprint, other.map.footprint) > EPSILON),
   );
   if (hasPositiveOverlap) {
     return {
@@ -552,10 +498,7 @@ const findTitledMapIndex = (
   return matches[0]?.index;
 };
 
-const getInterfaceLabels = (
-  scene: FoundryVTTData,
-  maps: LogicalMapDraft[],
-): string[][] => {
+const getInterfaceLabels = (scene: FoundryVTTData, maps: LogicalMapDraft[]): string[][] => {
   const labels = maps.map(() => [] as string[]);
   const drawings = Array.isArray(scene.drawings) ? scene.drawings : [];
   const gridSize = getGridSize(scene);
@@ -574,20 +517,19 @@ const getInterfaceLabels = (
   return labels;
 };
 
-const buildMapLabels = (
-  scene: FoundryVTTData,
-  maps: LogicalMapDraft[],
-): string[] => {
+const buildMapLabels = (scene: FoundryVTTData, maps: LogicalMapDraft[]): string[] => {
   const interfaceLabels = getInterfaceLabels(scene, maps);
   const primaryNames = maps.map((map) => basename(map.primaryLayer.path));
   return maps.map((_, index) => {
     const labels = interfaceLabels[index];
     if (labels.length > 0) {
-      return [...labels].sort((left, right) => {
-        const leftLevel = /level|floor/i.test(left) ? 0 : 1;
-        const rightLevel = /level|floor/i.test(right) ? 0 : 1;
-        return leftLevel - rightLevel;
-      }).join(" · ");
+      return [...labels]
+        .sort((left, right) => {
+          const leftLevel = /level|floor/i.test(left) ? 0 : 1;
+          const rightLevel = /level|floor/i.test(right) ? 0 : 1;
+          return leftLevel - rightLevel;
+        })
+        .join(" · ");
     }
     const primaryName = primaryNames[index] || scene.name || `Map ${index + 1}`;
     const duplicateCount = primaryNames.filter((name) => name === primaryName).length;
@@ -646,8 +588,7 @@ export function buildFoundryScenePlan(scene: FoundryVTTData): FoundryScenePlan {
       assignment.ambiguousMapIndexes.forEach((mapIndex) =>
         ambiguousWallAssignments[mapIndex].push(index),
       );
-    }
-    else if (assignment.mapIndex === undefined) unassignedWallIndexes.push(index);
+    } else if (assignment.mapIndex === undefined) unassignedWallIndexes.push(index);
     else wallAssignments[assignment.mapIndex].push(index);
   });
 
@@ -662,8 +603,7 @@ export function buildFoundryScenePlan(scene: FoundryVTTData): FoundryScenePlan {
       assignment.ambiguousMapIndexes.forEach((mapIndex) =>
         ambiguousLightAssignments[mapIndex].push(index),
       );
-    }
-    else if (assignment.mapIndex === undefined) unassignedLightIndexes.push(index);
+    } else if (assignment.mapIndex === undefined) unassignedLightIndexes.push(index);
     else lightAssignments[assignment.mapIndex].push(index);
   });
 
@@ -674,10 +614,7 @@ export function buildFoundryScenePlan(scene: FoundryVTTData): FoundryScenePlan {
     const point = drawingPoint(drawing);
     if (!point) return;
     const assignment = assignPointToMap(point, maps);
-    if (
-      assignment.mapIndex === undefined &&
-      assignment.ambiguousMapIndexes.length === 0
-    ) {
+    if (assignment.mapIndex === undefined && assignment.ambiguousMapIndexes.length === 0) {
       assignment.mapIndex = findTitledMapIndex(point, maps, gridSize);
     }
     if (assignment.ambiguousMapIndexes.length > 0) {
@@ -685,17 +622,18 @@ export function buildFoundryScenePlan(scene: FoundryVTTData): FoundryScenePlan {
       assignment.ambiguousMapIndexes.forEach((mapIndex) =>
         ambiguousDrawingAssignments[mapIndex].push(index),
       );
-    }
-    else if (assignment.mapIndex === undefined) unassignedDrawingIndexes.push(index);
+    } else if (assignment.mapIndex === undefined) unassignedDrawingIndexes.push(index);
     else drawingAssignments[assignment.mapIndex].push(index);
   });
 
   const logicalMaps: FoundryLogicalMap[] = maps.map((map, index) => {
     const matchTerms = Array.from(
-      new Set([
-        labels[index],
-        ...map.layers.flatMap((layer) => [layer.path, basename(layer.path)]),
-      ].filter((value): value is string => !!value)),
+      new Set(
+        [
+          labels[index],
+          ...map.layers.flatMap((layer) => [layer.path, basename(layer.path)]),
+        ].filter((value): value is string => !!value),
+      ),
     );
     return {
       id: map.id,
@@ -737,15 +675,14 @@ export function selectFoundryLogicalMapFeatures(
   const drawings = Array.isArray(scene.drawings) ? scene.drawings : [];
   return {
     ...scene,
-    walls: map.wallIndexes.map((index) => walls[index]).filter(
-      (wall): wall is FoundryVTTWall => !!wall && typeof wall === "object",
-    ),
-    lights: map.lightIndexes.map((index) => lights[index]).filter(
-      (light): light is FoundryVTTLight => !!light && typeof light === "object",
-    ),
-    drawings: map.drawingIndexes.map((index) => drawings[index]).filter(
-      (drawing): drawing is FoundryVTTDrawing =>
-        !!drawing && typeof drawing === "object",
-    ),
+    walls: map.wallIndexes
+      .map((index) => walls[index])
+      .filter((wall): wall is FoundryVTTWall => !!wall && typeof wall === "object"),
+    lights: map.lightIndexes
+      .map((index) => lights[index])
+      .filter((light): light is FoundryVTTLight => !!light && typeof light === "object"),
+    drawings: map.drawingIndexes
+      .map((index) => drawings[index])
+      .filter((drawing): drawing is FoundryVTTDrawing => !!drawing && typeof drawing === "object"),
   };
 }

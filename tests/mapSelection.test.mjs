@@ -38,10 +38,7 @@ test("lists missing maps and the scenes they would drop", () => {
 });
 
 test("an image shared by several maps is reported once", () => {
-  const shared = [
-    entry("same", "Cave", "A", true),
-    entry("same", "Cave", "B", true),
-  ];
+  const shared = [entry("same", "Cave", "A", true), entry("same", "Cave", "B", true)];
   const review = buildMapSelectionReview(shared, new Set(), []);
   assert.equal(review.missing.length, 1);
   assert.deepEqual(review.scenesLeftOut, ["A", "B"]);

@@ -3,9 +3,7 @@ import type { Vector2 } from "@owlbear-rodeo/sdk";
 export type MapLayoutMode = "GRID" | "ROW" | "COLUMN" | "STACK";
 
 const positiveOr = (value: number | undefined, fallback: number): number =>
-  typeof value === "number" && Number.isFinite(value) && value > 0
-    ? value
-    : fallback;
+  typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback;
 
 export function snapUpToGrid(value: number, gridSize: number): number {
   const safeGridSize = positiveOr(gridSize, 100);
@@ -108,8 +106,7 @@ export function layoutMapGroups(
 
   entries.forEach((entry, index) => {
     const groupKey = entry.placement ? entry.groupKey : undefined;
-    const existingBlock =
-      groupKey !== undefined ? blockByGroupKey.get(groupKey) : undefined;
+    const existingBlock = groupKey !== undefined ? blockByGroupKey.get(groupKey) : undefined;
     if (existingBlock !== undefined) {
       blocks[existingBlock].members.push(index);
       return;
@@ -143,12 +140,8 @@ export function layoutMapGroups(
     // grid lattice so its painted grid lines stay aligned after the move.
     const origin = snapToGrid
       ? {
-          x:
-            reference.placement.x -
-            snapUpToGrid(reference.placement.x - minX, safeGridSize),
-          y:
-            reference.placement.y -
-            snapUpToGrid(reference.placement.y - minY, safeGridSize),
+          x: reference.placement.x - snapUpToGrid(reference.placement.x - minX, safeGridSize),
+          y: reference.placement.y - snapUpToGrid(reference.placement.y - minY, safeGridSize),
         }
       : { x: minX, y: minY };
     block.origin = origin;
