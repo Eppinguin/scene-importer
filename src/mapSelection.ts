@@ -19,6 +19,8 @@ export interface MapSelectionReview {
   missing: { name: string; sceneName?: string }[];
   /** Source scenes none of whose maps were picked; they would be left out entirely. */
   scenesLeftOut: string[];
+  /** Unpicked maps whose walls and lights have no picked map to move to. */
+  featuresDropped: string[];
   /** Picked images that were not part of this import. */
   extra: { name: string }[];
 }
@@ -64,9 +66,23 @@ export function buildMapSelectionReview(
     }
   });
 
+  // Scenes left out entirely are already reported above.
+  const rehomedCarriers = new Set(
+    reassignFeatureCarriers(prepared, matchedPreparedIndexes).values(),
+  );
+  const featuresDropped: string[] = [];
+  prepared.forEach((entry, index) => {
+    if (!entry.carriesFeatures || matchedPreparedIndexes.has(index) || rehomedCarriers.has(index)) {
+      return;
+    }
+    if (entry.groupKey !== undefined && !pickedGroups.has(entry.groupKey)) return;
+    featuresDropped.push(entry.displayName);
+  });
+
   return {
     missing,
     scenesLeftOut,
+    featuresDropped,
     extra: extraNames.map((name) => ({ name })),
   };
 }

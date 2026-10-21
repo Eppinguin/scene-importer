@@ -172,7 +172,7 @@ export interface FoundryVTTDrawing {
 
 export interface FoundryVTTData {
   _id?: string;
-  name: string;
+  name?: string;
   width: number;
   height: number;
   grid: number | { size: number; distance?: number; units?: string; [key: string]: unknown };

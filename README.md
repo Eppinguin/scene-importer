@@ -7,7 +7,7 @@ A Virtual Tabletop (VTT) map importer extension for [Owlbear Rodeo](https://www.
 - Universal VTT (.uvtt) files
 - DD2VTT (.dd2vtt) files
 - FoundryVTT scene JSON files
-- FoundryVTT Module ZIPs and `module.json` manifest URLs (Includes map image & walls)
+- FoundryVTT Module, System and World ZIPs, and `module.json` manifest URLs (Includes map image & walls)
 - **Raw image and video files (to utilize the extension's compression features)**
 
 Designed for use with the [Dynamic Fog Extension](https://extensions.owlbear.rodeo/dynamic-fog) for basic wall, door, and light functionality. For advanced features, consider the [Smoke & Spectre Extension](https://extensions.owlbear.rodeo/smoke).

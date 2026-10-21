@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildFoundryScenePlan, selectFoundryLogicalMapFeatures } from "../src/foundryScenePlan.ts";
+import {
+  buildFoundryScenePlan,
+  getFoundryBackgroundShift,
+  resolveFoundryMapFootprint,
+  resolveFoundrySceneId,
+  selectFoundryLogicalMapFeatures,
+} from "../src/foundryScenePlan.ts";
 
 const tile = (id, x, y, width, height, path, extra = {}) => ({
   _id: id,
@@ -243,4 +249,41 @@ test("interface text above a map is imported, not only used as its label", () =>
   );
   const full = selectFoundryLogicalMapFeatures(titled, plan.maps[0], "full-scene");
   assert.equal(full.drawings.length, 2);
+});
+
+test("a scene without an id or name still gets a scene id", () => {
+  const { _id: _sceneId, name: _name, ...nameless } = scene();
+  assert.equal(resolveFoundrySceneId(nameless), "scene");
+});
+
+test("a zero legacy shift falls back to the background offset", () => {
+  const shifted = scene({ shiftX: 0, shiftY: 0, background: { offsetX: 40, offsetY: -20 } });
+  assert.deepEqual(getFoundryBackgroundShift(shifted), { x: 40, y: -20 });
+  assert.deepEqual(getFoundryBackgroundShift(scene({ shiftX: 15, background: { offsetX: 40 } })), {
+    x: 15,
+    y: 0,
+  });
+});
+
+test("a map footprint follows its tile placement", () => {
+  const footprint = resolveFoundryMapFootprint(scene(), {
+    x: 300,
+    y: 200,
+    targetWidth: 800,
+    targetHeight: 600,
+    rotation: 90,
+  });
+  assert.deepEqual(
+    [footprint.x, footprint.y, footprint.width, footprint.height, footprint.rotation],
+    [300, 200, 800, 600, 90],
+  );
+});
+
+test("without a placement the footprint is the padded, shifted background", () => {
+  const padded = scene({ padding: 0.25, background: { offsetX: 50, rotation: 30 } });
+  const footprint = resolveFoundryMapFootprint(padded);
+  assert.deepEqual(
+    [footprint.x, footprint.y, footprint.width, footprint.height, footprint.rotation],
+    [1350, 300, 5000, 1000, 30],
+  );
 });

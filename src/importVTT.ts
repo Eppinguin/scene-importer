@@ -22,6 +22,8 @@ import {
   type LightImportOptions,
 } from "./vttItems";
 import {
+  getFoundryBackgroundShift,
+  resolveFoundryMapFootprint,
   selectFoundryLogicalMapFeatures,
   type FoundryLogicalMap,
   type FoundryScenePlan,
@@ -151,20 +153,26 @@ function convertFoundryDrawingsToVTTDrawings(
   for (const drawing of sourceDrawings) {
     if (!drawing || typeof drawing !== "object") continue;
 
-    const rawX = Number(drawing.x ?? 0);
-    const rawY = Number(drawing.y ?? 0);
-    const transformedPosition = transformPoint({
-      x: Number.isFinite(rawX) ? rawX : 0,
-      y: Number.isFinite(rawY) ? rawY : 0,
-    });
-    const x = transformedPosition.x - offsetX;
-    const y = transformedPosition.y - offsetY;
-
     const shape = drawing.shape;
     const rawType = drawing.type ?? drawing.t ?? shape?.type;
     let shapeType = toVttDrawingType(rawType);
     const width = Number(shape?.width ?? drawing.width);
     const height = Number(shape?.height ?? drawing.height);
+
+    // Foundry rotates a drawing around its center, so carry the center through
+    // the transform; moving only the top-left corner shifts rotated drawings.
+    const rawX = Number(drawing.x ?? 0);
+    const rawY = Number(drawing.y ?? 0);
+    const halfSize = {
+      x: Number.isFinite(width) ? width / 2 : 0,
+      y: Number.isFinite(height) ? height / 2 : 0,
+    };
+    const transformedCenter = transformPoint({
+      x: (Number.isFinite(rawX) ? rawX : 0) + halfSize.x,
+      y: (Number.isFinite(rawY) ? rawY : 0) + halfSize.y,
+    });
+    const x = transformedCenter.x - halfSize.x - offsetX;
+    const y = transformedCenter.y - halfSize.y - offsetY;
     const radius = Number(shape?.radius);
     const rawPoints = normalizeFoundryPoints(shape?.points ?? drawing.points);
     const points = rawPoints.map((point) => point / gridSize);
@@ -333,13 +341,10 @@ export function convertFoundryToVTTData(
     padX = Math.ceil((foundryData.width * foundryData.padding) / gridSize) * gridSize;
     padY = Math.ceil((foundryData.height * foundryData.padding) / gridSize) * gridSize;
   }
-  const bgShiftX =
-    foundryData.shiftX || (foundryData.background && foundryData.background.offsetX) || 0;
-  const bgShiftY =
-    foundryData.shiftY || (foundryData.background && foundryData.background.offsetY) || 0;
+  const backgroundShift = getFoundryBackgroundShift(foundryData);
 
-  const offsetX = options.origin?.x ?? padX + bgShiftX;
-  const offsetY = options.origin?.y ?? padY + bgShiftY;
+  const offsetX = options.origin?.x ?? padX + backgroundShift.x;
+  const offsetY = options.origin?.y ?? padY + backgroundShift.y;
   const sourceRotation = Number.isFinite(options.sourceRotation)
     ? (options.sourceRotation as number)
     : 0;
@@ -3928,35 +3933,30 @@ export async function uploadSceneFromVTT(
   await OBR.assets.uploadScenes([sceneToUpload]);
 }
 
-export async function uploadFoundryScene(
-  foundryData: FoundryVTTData,
-  imageBlob: Blob,
-  name: string,
-  compressionMode: CompressionMode = "standard",
-  onProgress?: (progress: number) => void,
-  videoOptions?: VideoCompressionOptions,
-  onStage?: (stage: string) => void,
-  fogImportOptions: FogImportOptions = {},
-): Promise<void> {
-  const sceneToUpload = await buildFoundrySceneUpload(
-    foundryData,
-    imageBlob,
-    name,
-    compressionMode,
-    onProgress,
-    videoOptions,
-    onStage,
-    fogImportOptions,
-  );
-  await OBR.assets.uploadScenes([sceneToUpload]);
-}
-
-type SceneUpload = ReturnType<ReturnType<typeof buildSceneUpload>["build"]>;
-
 export interface FoundrySceneBatchEntry {
   foundryData: FoundryVTTData;
   imageBlob: Blob;
   name: string;
+  // Where the image sits in the Foundry scene; the background when omitted.
+  mapPlacement?: MapImportSource["mapPlacement"];
+}
+
+type SceneUpload = ReturnType<ReturnType<typeof buildSceneUpload>["build"]>;
+
+type FoundrySceneUploadOptions = {
+  onProgress?: (progress: number) => void;
+  onStage?: (stage: string) => void;
+  videoOptions?: VideoCompressionOptions;
+  fogImportOptions?: FogImportOptions;
+};
+
+export async function uploadFoundryScene(
+  entry: FoundrySceneBatchEntry,
+  compressionMode: CompressionMode = "standard",
+  options: FoundrySceneUploadOptions = {},
+): Promise<void> {
+  const sceneToUpload = await buildFoundrySceneUpload(entry, compressionMode, options);
+  await OBR.assets.uploadScenes([sceneToUpload]);
 }
 
 /**
@@ -3967,12 +3967,8 @@ export interface FoundrySceneBatchEntry {
 export async function uploadFoundryScenes(
   entries: FoundrySceneBatchEntry[],
   compressionMode: CompressionMode = "standard",
-  options: {
-    onProgress?: (progress: number) => void;
-    onStage?: (stage: string) => void;
+  options: FoundrySceneUploadOptions & {
     onFileProgress?: (progress: MapFileProgress) => void;
-    videoOptions?: VideoCompressionOptions;
-    fogImportOptions?: FogImportOptions;
   } = {},
 ): Promise<void> {
   const scenes: SceneUpload[] = [];
@@ -3988,39 +3984,38 @@ export async function uploadFoundryScenes(
       remainingFiles: entries.length - index - 1,
       phase: "preparing",
     });
-    scenes.push(
-      await buildFoundrySceneUpload(
-        entry.foundryData,
-        entry.imageBlob,
-        entry.name,
-        compressionMode,
-        options.onProgress,
-        options.videoOptions,
-        options.onStage,
-        options.fogImportOptions,
-      ),
-    );
+    scenes.push(await buildFoundrySceneUpload(entry, compressionMode, options));
   }
   options.onStage?.("Uploading scenes");
   await OBR.assets.uploadScenes(scenes);
 }
 
 async function buildFoundrySceneUpload(
-  foundryData: FoundryVTTData,
-  imageBlob: Blob,
-  name: string,
-  compressionMode: CompressionMode = "standard",
-  onProgress?: (progress: number) => void,
-  videoOptions?: VideoCompressionOptions,
-  onStage?: (stage: string) => void,
-  fogImportOptions: FogImportOptions = {},
+  { foundryData, imageBlob, name, mapPlacement }: FoundrySceneBatchEntry,
+  compressionMode: CompressionMode,
+  { onProgress, onStage, videoOptions, fogImportOptions = {} }: FoundrySceneUploadOptions,
 ): Promise<SceneUpload> {
-  // The base map is placed unrotated, so express walls in the background's
-  // own frame; otherwise a rotated Foundry background leaves them misaligned.
-  const backgroundRotation = Number(foundryData.background?.rotation);
+  // The base map is placed unrotated at the origin, so express walls in the
+  // map's own frame (its corner, size and rotation inside the Foundry scene);
+  // otherwise a moved tile or rotated background leaves them misaligned.
+  const footprint = resolveFoundryMapFootprint(foundryData, mapPlacement);
   const vttMapDataSource = convertFoundryToVTTData(foundryData, {
-    sourceRotation: Number.isFinite(backgroundRotation) ? backgroundRotation : 0,
+    origin: { x: footprint.x, y: footprint.y },
+    mapSizePixels: { x: footprint.width, y: footprint.height },
+    sourceRotation: footprint.rotation,
   });
+  const gridPixels = vttMapDataSource.resolution.pixels_per_grid;
+  // Foundry stretches a tile's image to the tile size, which a scene upload
+  // can only express through the image DPI. Non-uniform stretching cannot be
+  // represented, so the width decides.
+  const targetWidth =
+    typeof mapPlacement?.targetWidth === "number" &&
+    Number.isFinite(mapPlacement.targetWidth) &&
+    mapPlacement.targetWidth > 0
+      ? mapPlacement.targetWidth
+      : undefined;
+  const getSourceDpi = (mediaWidth: number): number =>
+    targetWidth && mediaWidth > 0 ? (gridPixels * mediaWidth) / targetWidth : gridPixels;
 
   const optimizationOptions: OptimizationOptions = {
     compressionMode,
@@ -4033,7 +4028,7 @@ async function buildFoundrySceneUpload(
   let finalBlob: Blob = imageBlob;
   let fileExtension = isVideo ? (imageBlob.type.includes("mp4") ? "mp4" : "webm") : "png";
 
-  let effectiveDpi = vttMapDataSource.resolution.pixels_per_grid;
+  let effectiveDpi = gridPixels;
 
   if (isVideo) {
     const sizeInMb = imageBlob.size / (1024 * 1024);
@@ -4051,17 +4046,18 @@ async function buildFoundrySceneUpload(
       finalBlob = compressed.blob;
       if (compressed.outputWidth > 0 && compressed.sourceWidth > 0) {
         effectiveDpi =
-          vttMapDataSource.resolution.pixels_per_grid *
-          (compressed.outputWidth / compressed.sourceWidth);
+          getSourceDpi(compressed.sourceWidth) * (compressed.outputWidth / compressed.sourceWidth);
       }
       fileExtension = finalBlob.type.includes("webm") ? "webm" : "mp4";
+    } else if (targetWidth) {
+      effectiveDpi = getSourceDpi((await getVideoMetadata(imageBlob)).width);
     }
   } else {
     const sourceDimensions = await getImageDimensions(imageBlob);
     finalBlob = await optimizeImage(imageBlob, optimizationOptions, onProgress, onStage);
     const finalDimensions = await getImageDimensions(finalBlob);
     effectiveDpi = getAdjustedDpiAfterResize(
-      vttMapDataSource.resolution.pixels_per_grid,
+      getSourceDpi(sourceDimensions.width),
       sourceDimensions,
       finalDimensions,
     );
@@ -4359,7 +4355,11 @@ export async function findFoundrySceneAnchorOnTable(
   const mapItems = await OBR.scene.items.getItems((item) => item.layer === "MAP");
   for (const item of mapItems) {
     const identity = readFoundryMapIdentity(item.metadata?.[FOUNDRY_MAP_IDENTITY_KEY]);
-    if (!identity || !layerLookup.has(identity.layerId)) continue;
+    // Layer ids are only unique within a scene: duplicated scenes share
+    // background paths and tile ids.
+    if (!identity || identity.sceneId !== plan.sceneId || !layerLookup.has(identity.layerId)) {
+      continue;
+    }
     const itemIds = itemIdsByLayerId.get(identity.layerId) ?? [];
     itemIds.push(item.id);
     itemIdsByLayerId.set(identity.layerId, itemIds);

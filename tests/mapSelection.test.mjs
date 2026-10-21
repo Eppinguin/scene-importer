@@ -53,3 +53,16 @@ test("walls stay put when their map was picked or the scene has nothing picked",
   assert.equal(reassignFeatureCarriers(prepared, new Set([0, 1, 2])).size, 0);
   assert.equal(reassignFeatureCarriers(prepared, new Set([2])).size, 0);
 });
+
+test("reports walls that have no picked map to move to", () => {
+  const paired = [entry("p1", "Crypt", undefined, true), entry("p2", "Tower", undefined, true)];
+  const review = buildMapSelectionReview(paired, new Set([1]), []);
+  assert.deepEqual(review.scenesLeftOut, []);
+  assert.deepEqual(review.featuresDropped, ["Crypt"]);
+});
+
+test("walls handed to another map of the scene are not reported as dropped", () => {
+  const review = buildMapSelectionReview(prepared, new Set([1, 2]), []);
+  assert.deepEqual(review.featuresDropped, []);
+  assert.deepEqual(buildMapSelectionReview(prepared, new Set([0, 1]), []).featuresDropped, []);
+});

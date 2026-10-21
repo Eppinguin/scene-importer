@@ -13,6 +13,7 @@ import {
   addFoundryLogicalMapToExistingMap,
   findFoundrySceneAnchorOnTable,
   type FoundrySceneAnchorOnTable,
+  type FoundrySceneBatchEntry,
   createSceneWithMultipleMaps,
   createScenesPerSourceScene,
   MapSelectionPendingError,
@@ -2677,18 +2678,30 @@ function App() {
           fogImportOptions,
         );
       } else if (createsSeparateScenes) {
-        const batchEntries = [];
+        const batchEntries: FoundrySceneBatchEntry[] = [];
+        const scenesWithoutMap: string[] = [];
         for (const sceneInfo of selectedScenes) {
           if (!isFoundryVTTData(sceneInfo.data)) continue;
           const [mapSource] = await buildArchiveSceneMapImportSources([sceneInfo]);
           if (!mapSource) {
-            throw new Error(`No map image found for "${sceneInfo.name}".`);
+            scenesWithoutMap.push(sceneInfo.name || "Unnamed Scene");
+            continue;
           }
           batchEntries.push({
             foundryData: sceneInfo.data,
             imageBlob: mapSource.mediaBlob,
             name: sceneInfo.name || "Foundry Scene",
+            mapPlacement: mapSource.mapPlacement,
           });
+        }
+        if (batchEntries.length === 0) {
+          throw new Error("None of the selected scenes has a map image in this ZIP.");
+        }
+        if (scenesWithoutMap.length > 0) {
+          await OBR.notification.show(
+            `Skipped ${listNames(scenesWithoutMap)}: no map image in this ZIP.`,
+            "WARNING",
+          );
         }
         await uploadFoundryScenes(batchEntries, compressionMode, {
           onProgress: setUploadProgress,
@@ -2710,14 +2723,19 @@ function App() {
 
         if (sceneMapSources.length === 1) {
           await uploadFoundryScene(
-            scene,
-            sceneMapSources[0].mediaBlob,
-            scene.name || "Foundry Scene",
+            {
+              foundryData: scene,
+              imageBlob: sceneMapSources[0].mediaBlob,
+              name: scene.name || "Foundry Scene",
+              mapPlacement: sceneMapSources[0].mapPlacement,
+            },
             compressionMode,
-            (progress) => setUploadProgress(progress),
-            videoCompressionOptions,
-            (stage) => setCompressionStage(stage),
-            fogImportOptions,
+            {
+              onProgress: setUploadProgress,
+              onStage: setCompressionStage,
+              videoOptions: videoCompressionOptions,
+              fogImportOptions,
+            },
           );
         } else {
           const result = await createSceneWithMultipleMaps(sceneMapSources, {
@@ -4247,9 +4265,14 @@ function App() {
               {selectionReview.review.missing.length > 0 && (
                 <Typography variant="body2" className="notice-text" sx={{ mb: 0.75 }}>
                   {listNames(selectionReview.review.missing.map((entry) => entry.name))}.{" "}
-                  {selectionReview.review.scenesLeftOut.length > 0
-                    ? `Without them, ${listNames(selectionReview.review.scenesLeftOut)} won't be imported.`
-                    : "Their walls and lights are kept either way."}
+                  {[
+                    selectionReview.review.scenesLeftOut.length > 0 &&
+                      `Without them, ${listNames(selectionReview.review.scenesLeftOut)} won't be imported.`,
+                    selectionReview.review.featuresDropped.length > 0 &&
+                      `Walls and lights from ${listNames(selectionReview.review.featuresDropped)} won't be imported.`,
+                  ]
+                    .filter(Boolean)
+                    .join(" ") || "Their walls and lights are kept either way."}
                 </Typography>
               )}
               {selectionReview.review.extra.length > 0 && (

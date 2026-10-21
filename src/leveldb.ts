@@ -1,10 +1,11 @@
 /**
- * Pure-JavaScript LevelDB SSTable (.ldb) reader for browser environments.
+ * Pure-JavaScript LevelDB reader for browser environments.
  *
- * This is a READ-ONLY parser that extracts key/value pairs from static
- * LevelDB SSTable files. It does NOT implement write-ahead logs, MANIFEST
- * parsing, or compaction — those are unnecessary since Foundry VTT module
- * ZIPs ship fully-compacted SSTables.
+ * This is a READ-ONLY parser that extracts key/value pairs from LevelDB
+ * SSTable (.ldb) files and write-ahead log (.log) files. It does NOT parse
+ * the MANIFEST; sequence numbers decide which version of a key wins.
+ * Packs that were never compacted (common in world exports and freshly
+ * edited modules) keep their newest documents only in the .log file.
  *
  * LevelDB SSTable format (simplified):
  *   [data block 1] [data block 2] ... [data block N]
@@ -350,6 +351,141 @@ function parseSSTTableEntries(
   return results;
 }
 
+// Write-ahead log format (log_format.h): the file is split into 32 KiB
+// blocks of records, each with a 7-byte header [crc32: 4][length: 2][type: 1].
+// Records of type FIRST/MIDDLE/LAST are fragments of one logical record.
+const LOG_BLOCK_SIZE = 32768;
+const LOG_HEADER_SIZE = 7;
+const LOG_FULL = 1;
+const LOG_FIRST = 2;
+const LOG_MIDDLE = 3;
+const LOG_LAST = 4;
+
+function readLogRecords(data: ArrayBuffer): Uint8Array[] {
+  const bytes = new Uint8Array(data);
+  const view = new DataView(data);
+  const records: Uint8Array[] = [];
+  let fragments: Uint8Array[] | null = null;
+  let offset = 0;
+
+  while (offset + LOG_HEADER_SIZE <= bytes.byteLength) {
+    const blockRemaining = LOG_BLOCK_SIZE - (offset % LOG_BLOCK_SIZE);
+    if (blockRemaining < LOG_HEADER_SIZE) {
+      // Block trailer padding
+      offset += blockRemaining;
+      continue;
+    }
+
+    const length = view.getUint16(offset + 4, true);
+    const type = view.getUint8(offset + 6);
+    const start = offset + LOG_HEADER_SIZE;
+    const end = start + length;
+    if (end > bytes.byteLength || length > blockRemaining - LOG_HEADER_SIZE) break;
+    offset = end;
+
+    const fragment = bytes.subarray(start, end);
+    if (type === LOG_FULL) {
+      fragments = null;
+      records.push(fragment);
+    } else if (type === LOG_FIRST) {
+      fragments = [fragment];
+    } else if (type === LOG_MIDDLE) {
+      fragments?.push(fragment);
+    } else if (type === LOG_LAST) {
+      if (fragments) {
+        fragments.push(fragment);
+        const total = fragments.reduce((sum, part) => sum + part.byteLength, 0);
+        const record = new Uint8Array(total);
+        let cursor = 0;
+        for (const part of fragments) {
+          record.set(part, cursor);
+          cursor += part.byteLength;
+        }
+        records.push(record);
+      }
+      fragments = null;
+    } else if (type === 0 && length === 0) {
+      // Zero-filled preallocated space; skip to the next block.
+      offset += blockRemaining - LOG_HEADER_SIZE;
+    } else {
+      break;
+    }
+  }
+
+  return records;
+}
+
+/**
+ * Parse entries from a LevelDB write-ahead log (.log) file.
+ *
+ * Each logical record is a WriteBatch (write_batch.cc):
+ *   sequence: fixed64, count: fixed32,
+ *   then `count` ops of [tag: 1 = put, 0 = delete][key: varint-prefixed][value: varint-prefixed, put only]
+ * Op i in a batch has sequence number `sequence + i`.
+ */
+function parseLogEntries(
+  data: ArrayBuffer,
+  keyPrefix?: string,
+): Array<{ key: string; value: string | null; sequence: number; deleted: boolean }> {
+  const latestByKey = new Map<
+    string,
+    { sequence: number; value: string | null; deleted: boolean }
+  >();
+
+  for (const record of readLogRecords(data)) {
+    if (record.byteLength < 12) continue;
+    const view = new DataView(record.buffer, record.byteOffset, record.byteLength);
+    const baseSequence = Number(view.getBigUint64(0, true));
+    const count = view.getUint32(8, true);
+    let offset = 12;
+
+    try {
+      for (let i = 0; i < count && offset < record.byteLength; i++) {
+        const tag = view.getUint8(offset++);
+        const [keyLength, n1] = readVarint(view, offset);
+        offset += n1;
+        const userKey = decodeString(record.subarray(offset, offset + keyLength));
+        offset += keyLength;
+        let value: string | null = null;
+        if (tag === 1) {
+          const [valueLength, n2] = readVarint(view, offset);
+          offset += n2;
+          value = decodeString(record.subarray(offset, offset + valueLength));
+          offset += valueLength;
+        } else if (tag !== 0) {
+          break;
+        }
+
+        if (keyPrefix && !userKey.startsWith(keyPrefix)) continue;
+        const sequence = baseSequence + i;
+        const current = latestByKey.get(userKey);
+        if (current && current.sequence >= sequence) continue;
+        latestByKey.set(userKey, { sequence, value, deleted: tag === 0 });
+      }
+    } catch (e) {
+      console.warn("Failed to parse log record, skipping:", e);
+    }
+  }
+
+  return Array.from(latestByKey, ([key, entry]) => ({ key, ...entry }));
+}
+
+function hasSSTableMagic(data: ArrayBuffer): boolean {
+  if (data.byteLength < FOOTER_SIZE) return false;
+  const view = new DataView(data, data.byteLength - 8, 8);
+  return view.getUint32(0, true) === MAGIC_LO && view.getUint32(4, true) === MAGIC_HI;
+}
+
+/** Parse entries from either an SSTable (.ldb) or a write-ahead log (.log) buffer. */
+function parseLevelDbFileEntries(
+  data: ArrayBuffer,
+  keyPrefix?: string,
+): Array<{ key: string; value: string | null; sequence: number; deleted: boolean }> {
+  return hasSSTableMagic(data)
+    ? parseSSTTableEntries(data, keyPrefix)
+    : parseLogEntries(data, keyPrefix);
+}
+
 function collectLatestEntriesByPrefix(
   ldbBuffers: ArrayBuffer[],
   keyPrefix: string,
@@ -371,7 +507,7 @@ function collectLatestEntriesByPrefix(
   >();
 
   for (const buffer of ldbBuffers) {
-    const entries = parseSSTTableEntries(buffer, keyPrefix);
+    const entries = parseLevelDbFileEntries(buffer, keyPrefix);
 
     for (const entry of entries) {
       const current = docsByKey.get(entry.key);
@@ -403,7 +539,7 @@ export function extractScenesFromLevelDB(
 ): any[] {
   const sceneDocsByKey = collectLatestEntriesByPrefix(ldbBuffers, "!scenes!");
   const sceneScopedEntriesByBuffer = ldbBuffers.map((buffer) =>
-    parseSSTTableEntries(buffer, "!scenes"),
+    parseLevelDbFileEntries(buffer, "!scenes"),
   );
 
   type EmbeddedSceneCollectionKind = "tiles" | "walls" | "lights" | "drawings";

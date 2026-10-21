@@ -5,6 +5,7 @@ import {
   extractScenesFromAdventureLevelDB,
   extractScenesFromLevelDB,
 } from "./leveldb.ts";
+import { getFoundryBackgroundShift } from "./foundryScenePlan.ts";
 import type { FoundryVTTData } from "./vttTypes";
 
 export type FoundrySceneData = FoundryVTTData & {
@@ -149,10 +150,7 @@ export const getFoundrySceneMapSources = (scene: FoundrySceneData): FoundryScene
   };
 
   const background = scene.background;
-  const shiftX = toFiniteOrUndefined(scene.shiftX);
-  const shiftY = toFiniteOrUndefined(scene.shiftY);
-  const offsetX = shiftX && shiftX !== 0 ? shiftX : toFiniteOrUndefined(background?.offsetX);
-  const offsetY = shiftY && shiftY !== 0 ? shiftY : toFiniteOrUndefined(background?.offsetY);
+  const backgroundShift = getFoundryBackgroundShift(scene);
   // Tiles and walls use full scene coordinates, which include Foundry's
   // padding around the background. Place the background in the same frame.
   const gridSize =
@@ -173,8 +171,8 @@ export const getFoundrySceneMapSources = (scene: FoundrySceneData): FoundryScene
       sourceIndex: -1,
       path,
       placement: {
-        x: padX + (offsetX ?? 0),
-        y: padY + (offsetY ?? 0),
+        x: padX + backgroundShift.x,
+        y: padY + backgroundShift.y,
         rotation: toFiniteOrUndefined(background?.rotation),
         scaleX: toFiniteOrUndefined(background?.scaleX),
         scaleY: toFiniteOrUndefined(background?.scaleY),
@@ -236,6 +234,10 @@ export const getFoundrySceneMapSources = (scene: FoundrySceneData): FoundryScene
 const normalizeZipPath = (path: string): string =>
   path.replace(/\\/g, "/").replace(/^\.\//, "").replace(/^\//, "").replace(/\/+/g, "/");
 
+// SSTables (`000123.ldb`) and write-ahead logs (`000124.log`). Packs that were
+// never compacted keep their newest documents only in the log.
+const isLevelDbDataPath = (path: string): boolean => /(^|\/)\d+\.(ldb|log)$/i.test(path);
+
 const findLevelDbFilesForPack = (zip: JSZip, packPath: string): string[] => {
   const allPaths = Object.keys(zip.files);
   const normalizedPackPath = normalizeZipPath(packPath).replace(/\/+$/, "");
@@ -265,7 +267,7 @@ const findLevelDbFilesForPack = (zip: JSZip, packPath: string): string[] => {
 
   const matches = allPaths.filter((path) => {
     const normalizedPath = normalizeZipPath(path).toLowerCase();
-    if (!normalizedPath.endsWith(".ldb")) return false;
+    if (!isLevelDbDataPath(normalizedPath)) return false;
 
     return normalizedCandidates.some(
       (candidate) =>
@@ -276,18 +278,48 @@ const findLevelDbFilesForPack = (zip: JSZip, packPath: string): string[] => {
   return Array.from(new Set(matches)).sort();
 };
 
-const parseJsonLineDocs = (content: string): unknown[] =>
-  content
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0)
-    .flatMap((line) => {
-      try {
-        return [JSON.parse(line)];
-      } catch {
-        return [];
-      }
-    });
+// Accepts a whole JSON file (one document or an array, e.g. foundryvtt-cli
+// `_source` output) or NeDB (`.db`, one document per line, v10 and older).
+const parseJsonDocs = (content: string): unknown[] => {
+  try {
+    const parsed: unknown = JSON.parse(content);
+    return Array.isArray(parsed) ? parsed : [parsed];
+  } catch {
+    // Not a single JSON value; fall through to JSON lines.
+  }
+
+  // NeDB appends a new line for every update and `{"$$deleted":true}` for
+  // deletions, so the last line for an _id wins.
+  const docsById = new Map<string, unknown>();
+  const docsWithoutId: unknown[] = [];
+  for (const line of content.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    let doc: unknown;
+    try {
+      doc = JSON.parse(trimmed);
+    } catch {
+      continue;
+    }
+    const id = (doc as { _id?: unknown } | null)?._id;
+    if (typeof id !== "string") {
+      docsWithoutId.push(doc);
+    } else if ((doc as { $$deleted?: unknown }).$$deleted) {
+      docsById.delete(id);
+    } else {
+      docsById.delete(id);
+      docsById.set(id, doc);
+    }
+  }
+  return [...docsById.values(), ...docsWithoutId];
+};
+
+const isFolderDoc = (doc: unknown, path: string): boolean => {
+  if (!doc || typeof doc !== "object") return false;
+  const key = (doc as { _key?: unknown })._key;
+  if (typeof key === "string") return key.startsWith("!folders!");
+  return path.includes("folder") && !isFoundryVTTData(doc);
+};
 
 const loadLdbBuffers = async (zip: JSZip, ldbPaths: string[]): Promise<ArrayBuffer[]> =>
   Promise.all(
@@ -436,23 +468,37 @@ const addScenesFromLdbBuffers = (
 
 type ModulePackLike = {
   type?: string;
+  // Foundry v9 and older
+  entity?: string;
   path?: string;
+};
+
+const MANIFEST_NAMES = ["module.json", "system.json", "world.json"];
+
+const findManifestFile = (zip: JSZip): JSZip.JSZipObject | null => {
+  for (const name of MANIFEST_NAMES) {
+    const file = zip.file(name);
+    if (file) return file;
+  }
+  // Prefer the shallowest manifest, so a bundled dependency doesn't win.
+  const nested = Object.keys(zip.files)
+    .filter((path) => MANIFEST_NAMES.some((name) => path.endsWith(`/${name}`)))
+    .sort((a, b) => a.split("/").length - b.split("/").length);
+  return nested.length > 0 ? zip.file(nested[0]) : null;
 };
 
 export async function extractScenesFromFoundryZip(
   zip: JSZip,
   fileSource: string,
 ): Promise<FoundryZipExtractionResult> {
-  let moduleJsonFile = zip.file("module.json");
-  if (!moduleJsonFile) {
-    const match = Object.keys(zip.files).find((p) => p.endsWith("module.json"));
-    if (match) moduleJsonFile = zip.file(match);
-  }
-
+  const manifestFile = findManifestFile(zip);
   let moduleJson: { packs?: ModulePackLike[] } | null = null;
-  if (moduleJsonFile) {
-    const content = await moduleJsonFile.async("string");
-    moduleJson = JSON.parse(content);
+  if (manifestFile) {
+    try {
+      moduleJson = JSON.parse(await manifestFile.async("string"));
+    } catch {
+      // A broken manifest still leaves the pack files to scan below.
+    }
   }
 
   const scenes: FoundryZipScene[] = [];
@@ -462,11 +508,12 @@ export async function extractScenesFromFoundryZip(
 
   if (moduleJson && Array.isArray(moduleJson.packs)) {
     for (const pack of moduleJson.packs) {
+      const declaredType = pack.type ?? pack.entity;
       if (
-        (pack.type === "Scene" || pack.type === "Adventure" || pack.type === "Folder") &&
+        (declaredType === "Scene" || declaredType === "Adventure" || declaredType === "Folder") &&
         pack.path
       ) {
-        const packType = pack.type as PackType;
+        const packType = declaredType as PackType;
         let packPath = pack.path.replace(/\\/g, "/");
         if (packPath.startsWith(".")) packPath = packPath.substring(1);
         if (packPath.startsWith("/")) packPath = packPath.substring(1);
@@ -481,7 +528,7 @@ export async function extractScenesFromFoundryZip(
 
         if (packFile) {
           const content = await packFile.async("string");
-          const docs = parseJsonLineDocs(content);
+          const docs = parseJsonDocs(content);
           if (packType === "Folder") {
             addFoldersFromDocs(folders, seenFolderIds, docs);
           } else {
@@ -509,8 +556,9 @@ export async function extractScenesFromFoundryZip(
   }
 
   if (scenes.length === 0) {
+    // Worlds keep their documents in `data/<collection>/` instead of declared packs.
     const allLdbFiles = Object.keys(zip.files)
-      .filter((path) => path.toLowerCase().endsWith(".ldb"))
+      .filter((path) => isLevelDbDataPath(normalizeZipPath(path)))
       .sort();
 
     if (allLdbFiles.length > 0) {
@@ -528,14 +576,16 @@ export async function extractScenesFromFoundryZip(
       for (const path of Object.keys(zip.files)) {
         const lower = path.toLowerCase();
         if (lower.endsWith(".db") || lower.endsWith(".json")) {
-          if (lower.endsWith("module.json")) continue;
+          if (MANIFEST_NAMES.some((name) => lower.endsWith(name))) continue;
           const file = zip.file(path);
           if (!file) continue;
           const content = await file.async("string");
-          const docs = parseJsonLineDocs(content);
-          if (lower.includes("folder")) {
-            addFoldersFromDocs(folders, seenFolderIds, docs);
-          }
+          const docs = parseJsonDocs(content);
+          addFoldersFromDocs(
+            folders,
+            seenFolderIds,
+            docs.filter((doc) => isFolderDoc(doc, lower)),
+          );
           addScenesFromDocs(scenes, seenSceneIds, docs, fileSource);
         }
       }

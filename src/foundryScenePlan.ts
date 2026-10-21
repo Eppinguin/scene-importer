@@ -92,8 +92,15 @@ export const resolveFoundrySceneId = (scene: FoundryVTTData): string =>
   uuidDocumentId(scene._stats?.compendiumSource) ||
   uuidDocumentId(scene._stats?.exportSource?.uuid) ||
   uuidDocumentId(scene._stats?.duplicateSource) ||
-  scene.name.trim() ||
+  scene.name?.trim() ||
   "scene";
+
+// Foundry v9 stored the background offset as shiftX/shiftY; v10 moved it to
+// background.offsetX/offsetY. A zero legacy shift means "unset", not "no offset".
+export const getFoundryBackgroundShift = (scene: FoundryVTTData): FoundryPoint => ({
+  x: finiteNumber(scene.shiftX) || finiteNumber(scene.background?.offsetX),
+  y: finiteNumber(scene.shiftY) || finiteNumber(scene.background?.offsetY),
+});
 
 const getGridSize = (scene: FoundryVTTData): number => {
   const value = typeof scene.grid === "object" ? scene.grid.size : Number(scene.grid);
@@ -233,6 +240,49 @@ const basename = (path: string): string => {
     .trim();
 };
 
+export type FoundryMapPlacementHint = {
+  x?: number;
+  y?: number;
+  targetWidth?: number;
+  targetHeight?: number;
+  rotation?: number;
+};
+
+// Where one map image sits in scene pixels. Without a placement the image is
+// the scene background, which fills the scene rectangle inside the padding.
+export const resolveFoundryMapFootprint = (
+  scene: FoundryVTTData,
+  placement?: FoundryMapPlacementHint,
+): FoundryMapFootprint => {
+  if (
+    typeof placement?.x === "number" &&
+    Number.isFinite(placement.x) &&
+    typeof placement.y === "number" &&
+    Number.isFinite(placement.y)
+  ) {
+    const width = finiteNumber(placement.targetWidth);
+    const height = finiteNumber(placement.targetHeight);
+    return buildFootprint(
+      placement.x,
+      placement.y,
+      width > 0 ? width : scene.width,
+      height > 0 ? height : scene.height,
+      finiteNumber(placement.rotation),
+    );
+  }
+  const gridSize = getGridSize(scene);
+  const padX = Math.ceil((scene.width * finiteNumber(scene.padding)) / gridSize) * gridSize;
+  const padY = Math.ceil((scene.height * finiteNumber(scene.padding)) / gridSize) * gridSize;
+  const shift = getFoundryBackgroundShift(scene);
+  return buildFootprint(
+    padX + shift.x,
+    padY + shift.y,
+    scene.width,
+    scene.height,
+    finiteNumber(scene.background?.rotation),
+  );
+};
+
 const getTilePath = (tile: FoundryVTTTile): string => (tile.texture?.src || tile.img || "").trim();
 
 const buildVisualLayers = (scene: FoundryVTTData): FoundryVisualLayer[] => {
@@ -242,15 +292,20 @@ const buildVisualLayers = (scene: FoundryVTTData): FoundryVisualLayer[] => {
   const padY = Math.ceil((scene.height * finiteNumber(scene.padding)) / gridSize) * gridSize;
   const backgroundPath = (scene.img || scene.background?.src || "").trim();
   if (backgroundPath && scene.width > 0 && scene.height > 0) {
-    const shiftX = finiteNumber(scene.shiftX, finiteNumber(scene.background?.offsetX));
-    const shiftY = finiteNumber(scene.shiftY, finiteNumber(scene.background?.offsetY));
+    const shift = getFoundryBackgroundShift(scene);
     const rotation = finiteNumber(scene.background?.rotation);
     layers.push({
       id: `background:${backgroundPath}`,
       sourceIndex: -1,
       kind: "background",
       path: backgroundPath,
-      footprint: buildFootprint(padX + shiftX, padY + shiftY, scene.width, scene.height, rotation),
+      footprint: buildFootprint(
+        padX + shift.x,
+        padY + shift.y,
+        scene.width,
+        scene.height,
+        rotation,
+      ),
       hidden: false,
       elevation: 0,
       z: 0,
