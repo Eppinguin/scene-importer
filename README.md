@@ -34,6 +34,7 @@ This will create a new scene using your VTT file or raw media file. If a VTT fil
 2. Click "Choose a file" and select your `.uvtt`, `.dd2vtt`, `.zip` module file, raw image, raw video, or paste a direct URL link with "Import from URL instead". _(Note: Standalone FoundryVTT .json config files are not supported for new scene creation as they typically don't include an embedded map image. For full image support, upload a Foundry ZIP module instead)._
 3. Pick your plan under "Your Owlbear plan" (see below). It is remembered for next time.
 4. Click "Create New Scene". This can take a moment, depending on the file size and compression.
+   For a Foundry ZIP, pick the uploaded map images when Owlbear Rodeo prompts you.
 5. Once the process is complete, a new scene with your map will be available in your scenes list.
 
 ![create scene from file](https://raw.githubusercontent.com/Eppinguin/scene-importer/main/docs/import-map-from-menu.gif)
@@ -49,7 +50,7 @@ You can also select an image or video together with a `.uvtt`, `.dd2vtt` or Foun
 After loading a Foundry module ZIP, select several scenes (Shift-click for a range, Cmd/Ctrl-click to add one, or "Select all") and choose:
 
 - **One combined scene:** all selected maps go side by side into one new scene. Click "Create Scene with N Maps".
-- **One scene each:** creates a separate scene for every Foundry scene in a single upload. Click "Create N Scenes". If a scene is made of several images, Owlbear Rodeo first asks you to pick the uploaded maps.
+- **One scene each:** creates a separate scene for every Foundry scene in a single upload. Click "Create N Scenes", then pick the uploaded maps when Owlbear Rodeo prompts you.
 
 ### Add Walls, Doors, and Lights to an Existing Scene
 

@@ -5,6 +5,15 @@ export type FoundryMapIdentity = {
   sceneId: string;
   logicalMapId: string;
   layerId: string;
+  levelId?: string;
+  floor?: {
+    levelId: string;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    rotation?: number;
+  };
 };
 
 export const readFoundryMapIdentity = (value: unknown): FoundryMapIdentity | null => {
@@ -18,10 +27,24 @@ export const readFoundryMapIdentity = (value: unknown): FoundryMapIdentity | nul
   ) {
     return null;
   }
+  const floor = candidate.floor;
   return {
     version: 1,
     sceneId: candidate.sceneId,
     logicalMapId: candidate.logicalMapId,
     layerId: candidate.layerId,
+    ...(typeof candidate.levelId === "string" ? { levelId: candidate.levelId } : {}),
+    ...(floor &&
+    typeof floor.levelId === "string" &&
+    [floor.x, floor.y, floor.width, floor.height].every(Number.isFinite) &&
+    floor.width > 0 &&
+    floor.height > 0
+      ? {
+          floor: {
+            ...floor,
+            rotation: Number.isFinite(floor.rotation) ? floor.rotation : undefined,
+          },
+        }
+      : {}),
   };
 };

@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   buildFoundryScenePlan,
   getFoundryBackgroundShift,
+  getFoundryOwlbearGridType,
   resolveFoundryMapFootprint,
   resolveFoundrySceneId,
   selectFoundryLogicalMapFeatures,
@@ -286,4 +287,15 @@ test("without a placement the footprint is the padded, shifted background", () =
     [footprint.x, footprint.y, footprint.width, footprint.height, footprint.rotation],
     [1350, 300, 5000, 1000, 30],
   );
+});
+
+test("Foundry hex grids map to Owlbear hex orientations", () => {
+  const withGrid = (grid, extra = {}) => ({ width: 1, height: 1, grid, ...extra });
+  assert.equal(getFoundryOwlbearGridType(withGrid({ size: 100, type: 1 })), "SQUARE");
+  assert.equal(getFoundryOwlbearGridType(withGrid({ size: 100, type: 0 })), "SQUARE");
+  // Rows of pointy-top hexes, then columns of flat-top hexes.
+  assert.equal(getFoundryOwlbearGridType(withGrid({ size: 100, type: 3 })), "HEX_VERTICAL");
+  assert.equal(getFoundryOwlbearGridType(withGrid({ size: 100, type: 4 })), "HEX_HORIZONTAL");
+  // Foundry v9 kept the type next to a numeric grid size.
+  assert.equal(getFoundryOwlbearGridType(withGrid(100, { gridType: 2 })), "HEX_VERTICAL");
 });

@@ -4,7 +4,17 @@ import type {
   FoundryVTTLight,
   FoundryVTTTile,
   FoundryVTTWall,
+  VTTMapData,
 } from "./vttTypes";
+import {
+  getFoundryDocumentLevelIds,
+  getFoundryInitialLevel,
+  getFoundryLegacyBackgroundPaths,
+  getFoundryLevelBackgroundPath,
+  getFoundryLevelBackgroundShift,
+  getFoundrySceneLevels,
+} from "./foundryLevels.ts";
+import { classifyFoundryTileOverlay } from "./foundryOverhead.ts";
 
 export type FoundryPoint = { x: number; y: number };
 
@@ -23,11 +33,12 @@ export type FoundryVisualLayer = {
   kind: "background" | "tile";
   path: string;
   footprint: FoundryMapFootprint;
-  hidden: boolean;
   elevation: number;
   z: number;
   sort: number;
   orderIndex: number;
+  /** Foundry v14 levels the layer is shown on; empty means every level. */
+  levelIds: string[];
 };
 
 export type FoundryLogicalMap = {
@@ -43,6 +54,7 @@ export type FoundryLogicalMap = {
   ambiguousLightIndexes: number[];
   ambiguousDrawingIndexes: number[];
   matchTerms: string[];
+  levelIds: string[];
 };
 
 export type FoundryScenePlan = {
@@ -67,7 +79,9 @@ type LogicalMapDraft = Omit<
   | "ambiguousLightIndexes"
   | "ambiguousDrawingIndexes"
   | "matchTerms"
+  | "levelIds"
 > & {
+  levelIds: string[];
   featureSupport: number;
 };
 
@@ -106,6 +120,18 @@ const getGridSize = (scene: FoundryVTTData): number => {
   const value = typeof scene.grid === "object" ? scene.grid.size : Number(scene.grid);
   return Number.isFinite(value) && value > 0 ? value : 100;
 };
+
+// Foundry GRID_TYPES: 0 gridless, 1 square, 2/3 hex rows (pointy-top), 4/5 hex
+// columns (flat-top). Foundry's hex size and Owlbear's hex dpi both measure
+// across the flat sides. Owlbear has no gridless scenes, so those stay square.
+export function getFoundryOwlbearGridType(
+  scene: FoundryVTTData,
+): NonNullable<VTTMapData["gridType"]> {
+  const type = typeof scene.grid === "object" ? Number(scene.grid.type) : Number(scene.gridType);
+  if (type === 2 || type === 3) return "HEX_VERTICAL";
+  if (type === 4 || type === 5) return "HEX_HORIZONTAL";
+  return "SQUARE";
+}
 
 const rotatePoint = (point: FoundryPoint, center: FoundryPoint, degrees: number): FoundryPoint => {
   if (!Number.isFinite(degrees) || degrees % 360 === 0) return point;
@@ -290,7 +316,8 @@ const buildVisualLayers = (scene: FoundryVTTData): FoundryVisualLayer[] => {
   const gridSize = getGridSize(scene);
   const padX = Math.ceil((scene.width * finiteNumber(scene.padding)) / gridSize) * gridSize;
   const padY = Math.ceil((scene.height * finiteNumber(scene.padding)) / gridSize) * gridSize;
-  const backgroundPath = (scene.img || scene.background?.src || "").trim();
+  const [backgroundPath] = getFoundryLegacyBackgroundPaths(scene);
+  const initialLevel = getFoundryInitialLevel(scene);
   if (backgroundPath && scene.width > 0 && scene.height > 0) {
     const shift = getFoundryBackgroundShift(scene);
     const rotation = finiteNumber(scene.background?.rotation);
@@ -306,22 +333,49 @@ const buildVisualLayers = (scene: FoundryVTTData): FoundryVisualLayer[] => {
         scene.height,
         rotation,
       ),
-      hidden: false,
-      elevation: 0,
+      elevation: finiteNumber(initialLevel?.elevation?.bottom),
       z: 0,
       sort: 0,
       orderIndex: -1,
+      levelIds: initialLevel ? [initialLevel._id] : [],
+    });
+  }
+
+  for (const level of getFoundrySceneLevels(scene)) {
+    const path = getFoundryLevelBackgroundPath(level);
+    if (!path || scene.width <= 0 || scene.height <= 0) continue;
+    const shift = getFoundryLevelBackgroundShift(scene, level);
+    layers.push({
+      id: `level:${level._id}`,
+      sourceIndex: -1,
+      kind: "background",
+      path,
+      footprint: buildFootprint(
+        padX + shift.x,
+        padY + shift.y,
+        scene.width,
+        scene.height,
+        finiteNumber(level.textures?.rotation),
+      ),
+      elevation: finiteNumber(level.elevation?.bottom),
+      z: 0,
+      sort: finiteNumber(level.sort),
+      orderIndex: -1,
+      levelIds: [level._id],
     });
   }
 
   const tiles = Array.isArray(scene.tiles) ? scene.tiles : [];
   tiles.forEach((tile, index) => {
-    if (!tile || typeof tile !== "object") return;
+    if (!tile || typeof tile !== "object" || tile.hidden === true) return;
     const path = getTilePath(tile);
     const width = finiteNumber(tile.width);
     const height = finiteNumber(tile.height);
     const alpha = finiteNumber(tile.alpha, 1);
     if (!path || width <= 0 || height <= 0 || alpha <= 0.001) return;
+    // Roofs and canopies cover maps without being one; a scene-wide canopy
+    // would otherwise merge maps that sit side by side.
+    if (classifyFoundryTileOverlay(scene, tile)) return;
     const x = finiteNumber(tile.x);
     const y = finiteNumber(tile.y);
     const rotation = finiteNumber(tile.rotation);
@@ -331,17 +385,22 @@ const buildVisualLayers = (scene: FoundryVTTData): FoundryVisualLayer[] => {
       kind: "tile",
       path,
       footprint: buildFootprint(x, y, width, height, rotation),
-      hidden: tile.hidden === true,
       elevation: finiteNumber(tile.elevation),
       z: finiteNumber(tile.z),
       sort: finiteNumber(tile.sort),
       orderIndex: index,
+      levelIds: getFoundryDocumentLevelIds(tile),
     });
   });
   return layers;
 };
 
+const sharesLevel = (left: string[], right: string[]): boolean =>
+  left.length === 0 || right.length === 0 || left.some((id) => right.includes(id));
+
 const shouldCompose = (left: FoundryVisualLayer, right: FoundryVisualLayer): boolean => {
+  // Floors of a v14 scene sit on top of each other but are separate maps.
+  if (!sharesLevel(left.levelIds, right.levelIds)) return false;
   const leftArea = polygonArea(left.footprint.polygon);
   const rightArea = polygonArea(right.footprint.polygon);
   const smallerArea = Math.min(leftArea, rightArea);
@@ -360,10 +419,17 @@ const buildLayerGroups = (layers: FoundryVisualLayer[]): FoundryVisualLayer[][] 
     }
     return current;
   };
+  // Level ids per group, so a tile shown on every level can't chain floors together.
+  const groupLevelIds = layers.map((layer) => layer.levelIds);
   const union = (left: number, right: number) => {
     const leftRoot = find(left);
     const rightRoot = find(right);
-    if (leftRoot !== rightRoot) parent[rightRoot] = leftRoot;
+    if (leftRoot === rightRoot) return;
+    if (!sharesLevel(groupLevelIds[leftRoot], groupLevelIds[rightRoot])) return;
+    parent[rightRoot] = leftRoot;
+    groupLevelIds[leftRoot] = Array.from(
+      new Set([...groupLevelIds[leftRoot], ...groupLevelIds[rightRoot]]),
+    );
   };
   for (let left = 0; left < layers.length; left++) {
     for (let right = left + 1; right < layers.length; right++) {
@@ -463,6 +529,7 @@ const buildDraftMaps = (
     const sceneId = resolveFoundrySceneId(scene);
     return {
       id: `${sceneId}::logical-map::${sortedLayerIds}`,
+      levelIds: Array.from(new Set(layers.flatMap((layer) => layer.levelIds))),
       footprint: primaryLayer.footprint,
       layers: [...layers].sort((left, right) => layerOrder(left) - layerOrder(right)),
       primaryLayer,
@@ -501,10 +568,14 @@ const filterMapDrafts = (
 const assignPointToMap = (
   point: FoundryPoint,
   maps: LogicalMapDraft[],
-): { mapIndex?: number; ambiguousMapIndexes: number[] } => {
+  levelIds: string[] = [],
+): { mapIndex?: number; ambiguousMapIndexes: number[]; levelMapIndexes?: number[] } => {
   const candidates = maps
     .map((map, index) => ({ map, index }))
-    .filter(({ map }) => pointInPolygon(point, map.footprint.polygon));
+    .filter(
+      ({ map }) =>
+        sharesLevel(levelIds, map.levelIds) && pointInPolygon(point, map.footprint.polygon),
+    );
   if (candidates.length === 0) return { ambiguousMapIndexes: [] };
   if (candidates.length === 1) {
     return { mapIndex: candidates[0].index, ambiguousMapIndexes: [] };
@@ -516,6 +587,20 @@ const assignPointToMap = (
       .some((other) => intersectionArea(candidate.map.footprint, other.map.footprint) > EPSILON),
   );
   if (hasPositiveOverlap) {
+    // An untagged feature over stacked floors belongs to every floor.
+    const spansSeparateLevels = candidates.every(
+      (candidate, index) =>
+        candidate.map.levelIds.length > 0 &&
+        candidates
+          .slice(index + 1)
+          .every((other) => !sharesLevel(candidate.map.levelIds, other.map.levelIds)),
+    );
+    if (spansSeparateLevels) {
+      return {
+        ambiguousMapIndexes: [],
+        levelMapIndexes: candidates.map((candidate) => candidate.index),
+      };
+    }
     return {
       ambiguousMapIndexes: candidates.map((candidate) => candidate.index),
     };
@@ -536,6 +621,7 @@ const findTitledMapIndex = (
   point: FoundryPoint,
   maps: LogicalMapDraft[],
   gridSize: number,
+  levelIds: string[],
 ): number | undefined => {
   const matches = maps
     .map((map, index) => {
@@ -544,6 +630,7 @@ const findTitledMapIndex = (
       const horizontalDistance = Math.abs(point.x - centerX) / footprint.width;
       const verticalDistance = Math.abs(point.y - footprint.y);
       const isNear =
+        sharesLevel(levelIds, map.levelIds) &&
         horizontalDistance <= 0.55 &&
         verticalDistance <= Math.max(gridSize * 4, footprint.height * 0.2);
       return { index, score: horizontalDistance + verticalDistance / footprint.height, isNear };
@@ -564,7 +651,7 @@ const getInterfaceLabels = (scene: FoundryVTTData, maps: LogicalMapDraft[]): str
     const text = typeof drawing.text === "string" ? drawing.text.trim() : "";
     const point = drawingPoint(drawing);
     if (!text || !point) continue;
-    const mapIndex = findTitledMapIndex(point, maps, gridSize);
+    const mapIndex = findTitledMapIndex(point, maps, gridSize, getFoundryDocumentLevelIds(drawing));
     if (mapIndex === undefined) continue;
     const target = labels[mapIndex];
     if (!target.includes(text)) target.push(text);
@@ -574,7 +661,13 @@ const getInterfaceLabels = (scene: FoundryVTTData, maps: LogicalMapDraft[]): str
 
 const buildMapLabels = (scene: FoundryVTTData, maps: LogicalMapDraft[]): string[] => {
   const interfaceLabels = getInterfaceLabels(scene, maps);
-  const primaryNames = maps.map((map) => basename(map.primaryLayer.path));
+  const levelNames = new Map(
+    getFoundrySceneLevels(scene).map((level) => [level._id, level.name?.trim() ?? ""]),
+  );
+  const primaryNames = maps.map((map) => {
+    const levelName = map.levelIds.length === 1 ? levelNames.get(map.levelIds[0]) : undefined;
+    return levelName || basename(map.primaryLayer.path);
+  });
   return maps.map((_, index) => {
     const labels = interfaceLabels[index];
     if (labels.length > 0) {
@@ -637,12 +730,14 @@ export function buildFoundryScenePlan(scene: FoundryVTTData): FoundryScenePlan {
     if (!wall || typeof wall !== "object") return;
     const point = wallMidpoint(wall);
     if (!point) return;
-    const assignment = assignPointToMap(point, maps);
+    const assignment = assignPointToMap(point, maps, getFoundryDocumentLevelIds(wall));
     if (assignment.ambiguousMapIndexes.length > 0) {
       ambiguousWallIndexes.push(index);
       assignment.ambiguousMapIndexes.forEach((mapIndex) =>
         ambiguousWallAssignments[mapIndex].push(index),
       );
+    } else if (assignment.levelMapIndexes) {
+      assignment.levelMapIndexes.forEach((mapIndex) => wallAssignments[mapIndex].push(index));
     } else if (assignment.mapIndex === undefined) unassignedWallIndexes.push(index);
     else wallAssignments[assignment.mapIndex].push(index);
   });
@@ -652,12 +747,14 @@ export function buildFoundryScenePlan(scene: FoundryVTTData): FoundryScenePlan {
     if (!light || typeof light !== "object") return;
     const point = lightPoint(light);
     if (!point) return;
-    const assignment = assignPointToMap(point, maps);
+    const assignment = assignPointToMap(point, maps, getFoundryDocumentLevelIds(light));
     if (assignment.ambiguousMapIndexes.length > 0) {
       ambiguousLightIndexes.push(index);
       assignment.ambiguousMapIndexes.forEach((mapIndex) =>
         ambiguousLightAssignments[mapIndex].push(index),
       );
+    } else if (assignment.levelMapIndexes) {
+      assignment.levelMapIndexes.forEach((mapIndex) => lightAssignments[mapIndex].push(index));
     } else if (assignment.mapIndex === undefined) unassignedLightIndexes.push(index);
     else lightAssignments[assignment.mapIndex].push(index);
   });
@@ -668,15 +765,22 @@ export function buildFoundryScenePlan(scene: FoundryVTTData): FoundryScenePlan {
     if (!drawing || typeof drawing !== "object") return;
     const point = drawingPoint(drawing);
     if (!point) return;
-    const assignment = assignPointToMap(point, maps);
+    const assignment = assignPointToMap(point, maps, getFoundryDocumentLevelIds(drawing));
     if (assignment.mapIndex === undefined && assignment.ambiguousMapIndexes.length === 0) {
-      assignment.mapIndex = findTitledMapIndex(point, maps, gridSize);
+      assignment.mapIndex = findTitledMapIndex(
+        point,
+        maps,
+        gridSize,
+        getFoundryDocumentLevelIds(drawing),
+      );
     }
     if (assignment.ambiguousMapIndexes.length > 0) {
       ambiguousDrawingIndexes.push(index);
       assignment.ambiguousMapIndexes.forEach((mapIndex) =>
         ambiguousDrawingAssignments[mapIndex].push(index),
       );
+    } else if (assignment.levelMapIndexes) {
+      assignment.levelMapIndexes.forEach((mapIndex) => drawingAssignments[mapIndex].push(index));
     } else if (assignment.mapIndex === undefined) unassignedDrawingIndexes.push(index);
     else drawingAssignments[assignment.mapIndex].push(index);
   });
@@ -703,6 +807,7 @@ export function buildFoundryScenePlan(scene: FoundryVTTData): FoundryScenePlan {
       ambiguousLightIndexes: ambiguousLightAssignments[index],
       ambiguousDrawingIndexes: ambiguousDrawingAssignments[index],
       matchTerms,
+      levelIds: map.levelIds,
     };
   });
 

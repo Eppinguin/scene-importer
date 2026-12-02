@@ -30,6 +30,16 @@ export type MapSelectionDecision =
   | { action: "continue"; includeExtra: boolean }
   | { action: "cancel" };
 
+// A picker entry can represent several placements of one uploaded image.
+export function matchSingleUploadedAsset<
+  T extends Pick<PreparedSelectionEntry, "assetSelectionKey">,
+>(matches: T[]): T[] {
+  const [first] = matches;
+  return first && matches.every((entry) => entry.assetSelectionKey === first.assetSelectionKey)
+    ? matches
+    : [];
+}
+
 export function buildMapSelectionReview(
   prepared: PreparedSelectionEntry[],
   matchedPreparedIndexes: ReadonlySet<number>,

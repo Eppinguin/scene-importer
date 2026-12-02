@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import JSZip from "jszip";
-import { extractScenesFromFoundryZip, getFoundrySceneMapSources } from "../src/foundryZip.ts";
+import {
+  extractScenesFromFoundryZip,
+  getFoundrySceneMapImagePaths,
+  getFoundrySceneMapSources,
+} from "../src/foundryZip.ts";
+import { buildFoundryScenePlan } from "../src/foundryScenePlan.ts";
 
 test("background placement includes scene padding, like tiles and walls", () => {
   const [background, tile] = getFoundrySceneMapSources({
@@ -34,6 +39,45 @@ const scene = (id, name, extra = {}) => ({
   height: 800,
   grid: { size: 100 },
   ...extra,
+});
+
+test("hidden ground and overhead tiles are excluded from artwork and map matching", () => {
+  const ground = {
+    x: 0,
+    y: 0,
+    width: 1000,
+    height: 800,
+    texture: { src: "maps/ground.webp" },
+  };
+  const data = scene("hidden-tiles", "Hidden Tiles", {
+    walls: [],
+    tiles: [
+      { ...ground, _id: "ground" },
+      { ...ground, _id: "hidden-ground", hidden: true, texture: { src: "maps/hidden.webp" } },
+      {
+        ...ground,
+        _id: "hidden-roof",
+        overhead: true,
+        hidden: true,
+        texture: { src: "maps/hidden-roof.webp" },
+      },
+    ],
+  });
+
+  assert.deepEqual(getFoundrySceneMapImagePaths(data), ["maps/ground.webp"]);
+  assert.deepEqual(
+    getFoundrySceneMapSources(data).map(({ id }) => id),
+    ["ground"],
+  );
+  const [map] = buildFoundryScenePlan(data).maps;
+  assert.equal(map.primaryLayer.id, "ground");
+  assert.deepEqual(
+    map.layers.map(({ id }) => id),
+    ["ground"],
+  );
+  const hiddenOnly = { ...data, tiles: data.tiles.slice(1) };
+  assert.deepEqual(getFoundrySceneMapSources(hiddenOnly), []);
+  assert.deepEqual(buildFoundryScenePlan(hiddenOnly).maps, []);
 });
 
 const varint = (value) => {
@@ -72,7 +116,7 @@ const encodeLevelDbLog = (batches) => {
     do {
       const blockRemaining = 32768 - (out.length % 32768);
       if (blockRemaining < 7) {
-        out.push(...new Array(blockRemaining).fill(0));
+        out.push(...Array.from({ length: blockRemaining }, () => 0));
         continue;
       }
       const length = Math.min(blockRemaining - 7, record.length - offset);
@@ -176,4 +220,180 @@ test("pretty-printed foundryvtt-cli source JSON", async () => {
     folders.map((f) => f.name),
     ["Caves"],
   );
+});
+
+test("v14 scene levels stored as embedded LevelDB documents are hydrated", async () => {
+  const zip = new JSZip();
+  zip.file("module.json", JSON.stringify({ packs: [{ type: "Scene", path: "packs/maps" }] }));
+  zip.file(
+    "packs/maps/000003.log",
+    encodeLevelDbLog([
+      {
+        sequence: 1,
+        ops: [
+          ["!scenes!t", scene("t", "Tower", { levels: ["g", "u"] })],
+          [
+            "!scenes.levels!t.g",
+            { _id: "g", name: "Ground", background: { src: "maps/ground.webp" } },
+          ],
+          [
+            "!scenes.levels!t.u",
+            {
+              _id: "u",
+              elevation: { bottom: 10 },
+              background: { src: "maps/upper.webp" },
+              visibility: { levels: ["g"] },
+            },
+          ],
+        ],
+      },
+    ]),
+  );
+  const { scenes } = await extractScenesFromFoundryZip(zip, "test.zip");
+  assert.deepEqual(getFoundrySceneMapImagePaths(scenes[0].data), [
+    "maps/ground.webp",
+    "maps/upper.webp",
+  ]);
+  assert.deepEqual(scenes[0].data.levels.find((level) => level._id === "u").visibility, {
+    levels: ["g"],
+  });
+});
+
+test("Adventure folders group the adventure's scenes", async () => {
+  const adventure = {
+    _id: "adv",
+    name: "Lost Mine",
+    scenes: [scene("a", "Cave", { folder: "f" })],
+    folders: [{ _id: "f", name: "Chapter 1", type: "Scene" }],
+  };
+  const jsonZip = new JSZip();
+  jsonZip.file(
+    "module.json",
+    JSON.stringify({ packs: [{ type: "Adventure", path: "packs/adv.db" }] }),
+  );
+  jsonZip.file("packs/adv.db", JSON.stringify(adventure));
+  const ldbZip = new JSZip();
+  ldbZip.file("module.json", JSON.stringify({ packs: [{ type: "Adventure", path: "packs/adv" }] }));
+  ldbZip.file(
+    "packs/adv/000003.log",
+    encodeLevelDbLog([{ sequence: 1, ops: [["!adventures!adv", adventure]] }]),
+  );
+  for (const zip of [jsonZip, ldbZip]) {
+    const { scenes, folders } = await extractScenesFromFoundryZip(zip, "adventure.zip");
+    assert.deepEqual(
+      scenes.map((s) => s.name),
+      ["Cave"],
+    );
+    assert.deepEqual(
+      folders.map((f) => f.name),
+      ["Chapter 1"],
+    );
+  }
+});
+
+test("YAML source files from foundryvtt-cli", async () => {
+  const zip = new JSZip();
+  zip.file("src/packs/maps/_Folder.yml", "_id: f\n_key: '!folders!f'\nname: Caves\ntype: Scene\n");
+  zip.file(
+    "src/packs/maps/Cave_a.yml",
+    [
+      "_id: a",
+      "_key: '!scenes!a'",
+      "name: Cave",
+      "folder: f",
+      "width: 1000",
+      "height: 800",
+      "grid:",
+      "  size: 100",
+      "walls:",
+      "  - _id: w1",
+      "    c: [0, 0, 100, 0]",
+    ].join("\n"),
+  );
+  zip.file(".github/workflows/release.yml", "on: push\njobs: {}\n");
+  const { scenes, folders } = await extractScenesFromFoundryZip(zip, "repo.zip");
+  assert.deepEqual(
+    scenes.map((s) => [s.name, s.data.walls.length]),
+    [["Cave", 1]],
+  );
+  assert.deepEqual(
+    folders.map((f) => f.name),
+    ["Caves"],
+  );
+});
+
+test("mixed archives import YAML alongside packed scenes without reviving deleted records", async () => {
+  const zip = new JSZip();
+  zip.file(
+    "module/module.json",
+    JSON.stringify({
+      packs: [
+        { type: "Scene", path: "packs/maps" },
+        { type: "Adventure", path: "packs/adventure.yaml" },
+        { entity: "Scene", path: "packs/legacy.db" },
+      ],
+    }),
+  );
+  zip.file(
+    "module/packs/maps/000001.log",
+    encodeLevelDbLog([
+      {
+        sequence: 1,
+        ops: [
+          ["!scenes!a", scene("a", "Packed")],
+          ["!scenes!deleted", scene("deleted", "Old")],
+        ],
+      },
+      { sequence: 3, ops: [["!scenes!deleted", null]] },
+    ]),
+  );
+  zip.file(
+    "module/packs/legacy.db",
+    [
+      JSON.stringify(scene("legacy", "Legacy")),
+      JSON.stringify({ _id: "deleted-legacy", $$deleted: true }),
+    ].join("\n"),
+  );
+  zip.file(
+    "module/packs/adventure.yaml",
+    [
+      "scenes:",
+      "  - _id: b",
+      "    name: YAML Adventure",
+      "    width: 600",
+      "    height: 400",
+      "    grid: 100",
+    ].join("\n"),
+  );
+  zip.file(
+    "module/source/latest.json",
+    JSON.stringify([
+      scene("a", "Stale"),
+      scene("deleted", "Deleted"),
+      scene("deleted-legacy", "Deleted Legacy"),
+      scene("c", "Source only"),
+    ]),
+  );
+  const { scenes } = await extractScenesFromFoundryZip(zip, "mixed.zip");
+  assert.deepEqual(
+    scenes.map(({ name }) => name),
+    ["Packed", "Legacy", "YAML Adventure", "Source only"],
+  );
+});
+
+test("a packed Adventure tombstone suppresses its stale source document", async () => {
+  const zip = new JSZip();
+  zip.file(
+    "packs/adventure/000001.log",
+    encodeLevelDbLog([{ sequence: 1, ops: [["!adventures!old", null]] }]),
+  );
+  zip.file(
+    "source/old.json",
+    JSON.stringify({
+      _id: "old",
+      scenes: [scene("a", "Deleted Adventure Scene")],
+    }),
+  );
+  const { scenes } = await extractScenesFromFoundryZip(zip, "mixed.zip");
+  assert.deepEqual(scenes, []);
 });

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   buildMapSelectionReview,
+  matchSingleUploadedAsset,
   reassignFeatureCarriers,
   selectionNeedsReview,
 } from "../src/mapSelection.ts";
@@ -65,4 +66,11 @@ test("walls handed to another map of the scene are not reported as dropped", () 
   const review = buildMapSelectionReview(prepared, new Set([1, 2]), []);
   assert.deepEqual(review.featuresDropped, []);
   assert.deepEqual(buildMapSelectionReview(prepared, new Set([0, 1]), []).featuresDropped, []);
+});
+
+test("matching a shared upload by name restores every floor placement", () => {
+  const ground = entry("shared", "Ground", "ground");
+  const upper = entry("shared", "Upper", "upper");
+  assert.deepEqual(matchSingleUploadedAsset([ground, upper]), [ground, upper]);
+  assert.deepEqual(matchSingleUploadedAsset([ground, entry("other", "Other", "upper")]), []);
 });

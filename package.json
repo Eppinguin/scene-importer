@@ -23,7 +23,8 @@
     "mediabunny": "^1.61.6",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "snappyjs": "^0.7.0"
+    "snappyjs": "^0.7.0",
+    "yaml": "^2.8.1"
   },
   "devDependencies": {
     "@types/react": "^19.3.0",

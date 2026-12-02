@@ -12,6 +12,7 @@ import {
   type UniversalVTT,
   type FoundryVTTData,
   type FoundryVTTDrawing,
+  type FoundryVTTWall,
   type VTTDrawing,
 } from "./vttTypes";
 import {
@@ -22,8 +23,9 @@ import {
   type LightImportOptions,
 } from "./vttItems";
 import {
+  buildFoundryScenePlan,
   getFoundryBackgroundShift,
-  resolveFoundryMapFootprint,
+  getFoundryOwlbearGridType,
   selectFoundryLogicalMapFeatures,
   type FoundryLogicalMap,
   type FoundryScenePlan,
@@ -34,7 +36,11 @@ import {
   readFoundryMapIdentity,
   type FoundryMapIdentity,
 } from "./foundryMapMetadata";
+import { resolveFoundryFloorAnchors } from "./foundryFloorAnchors";
+import { layoutFoundryFloorArtwork } from "./foundryFloorArtwork";
+import { getFoundryLevelViews } from "./foundryLevels";
 import { isFoundryVTTData, isUniversalVTTData } from "./vttGuards";
+import { FOUNDRY_OVERLAY_METADATA_KEY, type FoundryOverlay } from "./foundryOverhead";
 export { hasMapImage, isFoundryVTTData, isUniversalVTTData } from "./vttGuards";
 export type { LightImportOptions } from "./vttItems";
 
@@ -51,6 +57,7 @@ import {
 } from "./mapLayout";
 import {
   buildMapSelectionReview,
+  matchSingleUploadedAsset,
   reassignFeatureCarriers,
   selectionNeedsReview,
   type MapSelectionDecision,
@@ -359,8 +366,10 @@ export function convertFoundryToVTTData(
   const transformSourcePoint = (point: Vector2): Vector2 =>
     sourceRotation === 0 ? point : rotatePointAroundOrigin(point, sourceCenter, -sourceRotation);
 
+  // Foundry door types: 0 none, 1 door, 2 secret door. States: 0 closed, 1 open, 2 locked.
+  const isDoor = (wall: FoundryVTTWall) => wall.door === 1 || wall.door === 2;
   const walls: Vector2[][] = sourceWalls
-    .filter((wall) => wall.door === 0) // Non-door walls
+    .filter((wall) => !isDoor(wall))
     .map((wall) => {
       const start = transformSourcePoint({ x: wall.c[0], y: wall.c[1] });
       const end = transformSourcePoint({ x: wall.c[2], y: wall.c[3] });
@@ -370,22 +379,20 @@ export function convertFoundryToVTTData(
       ];
     });
 
-  const portals = sourceWalls
-    .filter((wall) => wall.door === 1) // Door walls
-    .map((wall) => {
-      const start = transformSourcePoint({ x: wall.c[0], y: wall.c[1] });
-      const end = transformSourcePoint({ x: wall.c[2], y: wall.c[3] });
-      return {
-        position: { x: 0, y: 0 }, // Not actually used by OBR sdk in same way
-        bounds: [
-          { x: (start.x - offsetX) / gridSize, y: (start.y - offsetY) / gridSize },
-          { x: (end.x - offsetX) / gridSize, y: (end.y - offsetY) / gridSize },
-        ],
-        rotation: 0,
-        closed: wall.ds === 0, // Assuming ds=0 means closed, ds=1 means open
-        freestanding: false,
-      };
-    });
+  const portals = sourceWalls.filter(isDoor).map((wall) => {
+    const start = transformSourcePoint({ x: wall.c[0], y: wall.c[1] });
+    const end = transformSourcePoint({ x: wall.c[2], y: wall.c[3] });
+    return {
+      position: { x: 0, y: 0 }, // Not actually used by OBR sdk in same way
+      bounds: [
+        { x: (start.x - offsetX) / gridSize, y: (start.y - offsetY) / gridSize },
+        { x: (end.x - offsetX) / gridSize, y: (end.y - offsetY) / gridSize },
+      ],
+      rotation: 0,
+      closed: wall.ds !== 1,
+      freestanding: false,
+    };
+  });
 
   const lights = sourceLights
     .filter((light) => typeof light.x === "number" && typeof light.y === "number")
@@ -452,6 +459,7 @@ export function convertFoundryToVTTData(
       pixels_per_grid: gridSize,
     },
     gridScale: gridScaleStr,
+    gridType: getFoundryOwlbearGridType(foundryData),
     line_of_sight: walls,
     objects_line_of_sight: [],
     portals: portals,
@@ -513,6 +521,10 @@ export interface MapImportSource {
   sourceKey?: string;
   sourceSceneName?: string;
   foundryMapIdentity?: FoundryMapIdentity;
+  /** Maps sharing a key keep their relative placement; defaults to the source scene. */
+  groupKey?: string;
+  /** Images drawn above tokens (foreground, roofs) go on their own layer. */
+  overlay?: FoundryOverlay;
   mapPlacement?: {
     x?: number;
     y?: number;
@@ -628,6 +640,8 @@ interface PreparedMapImportSource {
   sourceKey?: string;
   sourceSceneName?: string;
   foundryMapIdentity?: FoundryMapIdentity;
+  groupKey?: string;
+  overlay?: FoundryOverlay;
   mapPlacement?: MapImportSource["mapPlacement"];
 }
 
@@ -647,6 +661,7 @@ interface ResolvedMapImportSource {
   /** Maps sharing a key came from the same source scene (e.g. one Foundry scene). */
   groupKey?: string;
   sourceSceneName?: string;
+  overlay?: FoundryOverlay;
 }
 
 interface SelectedImageCandidate {
@@ -764,6 +779,51 @@ function canvasToBlob(
       quality,
     );
   });
+}
+export async function compositeFoundryFloorArtwork(
+  scene: FoundryVTTData,
+  artwork: Parameters<typeof layoutFoundryFloorArtwork>[1],
+  loadMedia: (path: string) => Promise<Blob>,
+) {
+  const { layers, frame } = layoutFoundryFloorArtwork(scene, artwork);
+  const { x, y, width, height } = frame;
+  // Cap memory while preserving the original coordinate frame for map placement.
+  const scale = Math.min(
+    1,
+    8192 / Math.max(width, height),
+    Math.sqrt(32_000_000 / (width * height)),
+  );
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.floor(width * scale));
+  canvas.height = Math.max(1, Math.floor(height * scale));
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Could not create the Foundry floor canvas.");
+  try {
+    context.scale(canvas.width / width, canvas.height / height);
+    context.translate(-x, -y);
+    for (const layer of layers) {
+      const media = await loadMedia(layer.source.path);
+      if (media.type.startsWith("video/") || media.type === "image/gif") {
+        throw new Error("Animated media cannot be composited into a static floor background.");
+      }
+      const image = await createImageBitmap(media);
+      try {
+        context.save();
+        context.translate(layer.centerX, layer.centerY);
+        context.rotate(layer.radians);
+        context.scale(layer.scaleX, layer.scaleY);
+        context.globalAlpha = layer.opacity;
+        context.drawImage(image, -layer.width / 2, -layer.height / 2, layer.width, layer.height);
+        context.restore();
+      } finally {
+        image.close();
+      }
+    }
+    return { blob: await canvasToBlob(canvas, "image/png"), frame };
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
 }
 
 async function getImageDimensions(imageBlob: Blob): Promise<{ width: number; height: number }> {
@@ -2294,7 +2354,10 @@ function clampPositiveNumber(value: number | undefined, fallback: number): numbe
 
 function getSourceGroupKey(source: PreparedMapImportSource): string | undefined {
   return (
-    source.foundryMapIdentity?.sceneId ?? source.sourceKey?.split("::")[0] ?? source.sourceSceneName
+    source.groupKey ??
+    source.foundryMapIdentity?.sceneId ??
+    source.sourceKey?.split("::")[0] ??
+    source.sourceSceneName
   );
 }
 
@@ -2472,6 +2535,8 @@ async function prepareMapSources(
         sourceKey: source.sourceKey,
         sourceSceneName: source.sourceSceneName,
         foundryMapIdentity: source.foundryMapIdentity,
+        groupKey: source.groupKey,
+        overlay: source.overlay,
         mapPlacement: source.mapPlacement,
       });
 
@@ -2599,25 +2664,13 @@ async function prepareMapSources(
       const unmatchedAssetMatches = matchedByAssetKey.filter(
         (sourceMeta) => !emittedSelectionKeys.has(sourceMeta.selectionKey),
       );
-      const unmatchedUploadNameMatches = matchedByUploadName.filter(
-        (sourceMeta) => !emittedSelectionKeys.has(sourceMeta.selectionKey),
-      );
-      const unmatchedNormalizedMatches = matchedByNormalizedName.filter(
-        (sourceMeta) => !emittedSelectionKeys.has(sourceMeta.selectionKey),
-      );
-      const unmatchedLooseNormalizedMatches = matchedByLooseNormalizedName.filter(
-        (sourceMeta) => !emittedSelectionKeys.has(sourceMeta.selectionKey),
-      );
-      let matches: PreparedMapImportSource[] = [];
-      if (unmatchedAssetMatches.length > 0) {
-        matches = unmatchedAssetMatches;
-      } else if (unmatchedUploadNameMatches.length === 1) {
-        matches = unmatchedUploadNameMatches;
-      } else if (unmatchedNormalizedMatches.length === 1) {
-        matches = unmatchedNormalizedMatches;
-      } else if (unmatchedLooseNormalizedMatches.length === 1) {
-        matches = unmatchedLooseNormalizedMatches;
-      }
+      const matches = (
+        unmatchedAssetMatches.length > 0
+          ? unmatchedAssetMatches
+          : ([matchedByUploadName, matchedByNormalizedName, matchedByLooseNormalizedName]
+              .map(matchSingleUploadedAsset)
+              .find((entries) => entries.length > 0) ?? [])
+      ).filter((sourceMeta) => !emittedSelectionKeys.has(sourceMeta.selectionKey));
       if (matches.length === 0) {
         selectedWithMetadata.push({
           selectedImage,
@@ -2827,8 +2880,14 @@ async function prepareMapSources(
           ? mapPlacement.scaleY
           : undefined;
       resolvedScale = {
-        x: widthScale ?? explicitScaleX ?? 1,
-        y: heightScale ?? explicitScaleY ?? 1,
+        x:
+          widthScale === undefined
+            ? (explicitScaleX ?? 1)
+            : widthScale * (explicitScaleX !== undefined && explicitScaleX < 0 ? -1 : 1),
+        y:
+          heightScale === undefined
+            ? (explicitScaleY ?? 1)
+            : heightScale * (explicitScaleY !== undefined && explicitScaleY < 0 ? -1 : 1),
       };
 
       if (typeof mapPlacement.rotation === "number" && Number.isFinite(mapPlacement.rotation)) {
@@ -2926,6 +2985,7 @@ async function prepareMapSources(
       foundryMapIdentity: sourceMeta?.foundryMapIdentity,
       groupKey,
       sourceSceneName: sourceMeta?.sourceSceneName,
+      overlay: sourceMeta?.overlay,
     };
   });
 }
@@ -2991,18 +3051,21 @@ export async function addMapsToCurrentScene(
   const mapItems: Item[] = positionedPrepared.map((entry) => {
     let builder = buildImage(entry.image, entry.grid)
       .name(entry.displayName)
-      .layer("MAP")
+      .layer(entry.overlay?.layer ?? "MAP")
       .position(entry.position)
       .rotation(entry.rotation)
       .scale({ x: entry.scale.x * scale, y: entry.scale.y * scale })
-      .locked(lockMaps)
+      // Players must not grab a roof or canopy instead of their token.
+      .locked(entry.overlay ? true : lockMaps)
+      .disableHit(!!entry.overlay)
       .visible(true);
     if (typeof entry.zIndex === "number" && Number.isFinite(entry.zIndex)) {
       builder = builder.zIndex(entry.zIndex);
     }
-    if (entry.foundryMapIdentity) {
+    if (entry.foundryMapIdentity || entry.overlay) {
       builder = builder.metadata({
-        [FOUNDRY_MAP_IDENTITY_KEY]: entry.foundryMapIdentity,
+        ...(entry.foundryMapIdentity && { [FOUNDRY_MAP_IDENTITY_KEY]: entry.foundryMapIdentity }),
+        ...(entry.overlay && { [FOUNDRY_OVERLAY_METADATA_KEY]: entry.overlay }),
       });
     }
     return builder.build();
@@ -3489,18 +3552,21 @@ async function buildSceneItemsFromPreparedMaps(
   const sceneItems: Item[] = prepared.map((entry) => {
     let builder = buildImage(entry.image, entry.grid)
       .name(entry.displayName)
-      .layer("MAP")
+      .layer(entry.overlay?.layer ?? "MAP")
       .position(entry.position)
       .rotation(entry.rotation)
       .scale({ x: entry.scale.x * scale, y: entry.scale.y * scale })
-      .locked(lockMaps)
+      // Players must not grab a roof or canopy instead of their token.
+      .locked(entry.overlay ? true : lockMaps)
+      .disableHit(!!entry.overlay)
       .visible(true);
     if (typeof entry.zIndex === "number" && Number.isFinite(entry.zIndex)) {
       builder = builder.zIndex(entry.zIndex);
     }
-    if (entry.foundryMapIdentity) {
+    if (entry.foundryMapIdentity || entry.overlay) {
       builder = builder.metadata({
-        [FOUNDRY_MAP_IDENTITY_KEY]: entry.foundryMapIdentity,
+        ...(entry.foundryMapIdentity && { [FOUNDRY_MAP_IDENTITY_KEY]: entry.foundryMapIdentity }),
+        ...(entry.overlay && { [FOUNDRY_OVERLAY_METADATA_KEY]: entry.overlay }),
       });
     }
     return builder.build();
@@ -3575,6 +3641,8 @@ async function buildSceneItemsFromPreparedMaps(
   return { sceneItems, addedFogFeatures, wallsAppliedToMapCount };
 }
 
+type SceneUpload = ReturnType<ReturnType<typeof buildSceneUpload>["build"]>;
+
 export async function createSceneWithMultipleMaps(
   sources: MapImportSource[],
   options: MultiMapImportOptions = {},
@@ -3590,7 +3658,7 @@ export async function createSceneWithMultipleMaps(
 
   const sceneBuilder = buildSceneUpload()
     .name(options.sceneName?.trim() || "Multi Map Scene")
-    .gridType("SQUARE")
+    .gridType(sources.find((m) => m.wallData?.gridType)?.wallData?.gridType ?? "SQUARE")
     .items(sceneItems)
     .fogFilled(addedFogFeatures);
 
@@ -3642,7 +3710,9 @@ export async function createScenesPerSourceScene(
     const firstEntry = groupEntries[0];
     const sceneBuilder = buildSceneUpload()
       .name(firstEntry.sourceSceneName?.trim() || firstEntry.displayName || "Scene")
-      .gridType("SQUARE")
+      .gridType(
+        groupEntries.find((entry) => entry.wallData?.gridType)?.wallData?.gridType ?? "SQUARE",
+      )
       .items(built.sceneItems)
       .fogFilled(built.addedFogFeatures);
     const gridScale = groupEntries.find((entry) => entry.wallData?.gridScale)?.wallData?.gridScale;
@@ -3919,7 +3989,7 @@ export async function uploadSceneFromVTT(
   let sceneBuilder = buildSceneUpload()
     .name(file.name.replace(/\.[^/.]+$/, ""))
     .baseMap(imageUpload)
-    .gridType("SQUARE");
+    .gridType(vttMapDataSource.gridType ?? "SQUARE");
 
   if (vttMapDataSource.gridScale) {
     sceneBuilder.gridScale(vttMapDataSource.gridScale);
@@ -3931,198 +4001,6 @@ export async function uploadSceneFromVTT(
 
   const sceneToUpload = sceneBuilder.build();
   await OBR.assets.uploadScenes([sceneToUpload]);
-}
-
-export interface FoundrySceneBatchEntry {
-  foundryData: FoundryVTTData;
-  imageBlob: Blob;
-  name: string;
-  // Where the image sits in the Foundry scene; the background when omitted.
-  mapPlacement?: MapImportSource["mapPlacement"];
-}
-
-type SceneUpload = ReturnType<ReturnType<typeof buildSceneUpload>["build"]>;
-
-type FoundrySceneUploadOptions = {
-  onProgress?: (progress: number) => void;
-  onStage?: (stage: string) => void;
-  videoOptions?: VideoCompressionOptions;
-  fogImportOptions?: FogImportOptions;
-};
-
-export async function uploadFoundryScene(
-  entry: FoundrySceneBatchEntry,
-  compressionMode: CompressionMode = "standard",
-  options: FoundrySceneUploadOptions = {},
-): Promise<void> {
-  const sceneToUpload = await buildFoundrySceneUpload(entry, compressionMode, options);
-  await OBR.assets.uploadScenes([sceneToUpload]);
-}
-
-/**
- * Creates one Owlbear scene per Foundry scene with a single upload, so the
- * GM goes through Owlbear's upload dialog once instead of once per scene.
- * Every scene must have exactly one map image, which becomes its base map.
- */
-export async function uploadFoundryScenes(
-  entries: FoundrySceneBatchEntry[],
-  compressionMode: CompressionMode = "standard",
-  options: FoundrySceneUploadOptions & {
-    onFileProgress?: (progress: MapFileProgress) => void;
-  } = {},
-): Promise<void> {
-  const scenes: SceneUpload[] = [];
-  for (const [index, entry] of entries.entries()) {
-    if (options.videoOptions?.abortSignal?.aborted) {
-      throw new VideoCompressionError("VIDEO_COMPRESSION_ABORTED", "Compression aborted.");
-    }
-    options.onFileProgress?.({
-      fileName: entry.name,
-      currentFile: index + 1,
-      totalFiles: entries.length,
-      completedFiles: index,
-      remainingFiles: entries.length - index - 1,
-      phase: "preparing",
-    });
-    scenes.push(await buildFoundrySceneUpload(entry, compressionMode, options));
-  }
-  options.onStage?.("Uploading scenes");
-  await OBR.assets.uploadScenes(scenes);
-}
-
-async function buildFoundrySceneUpload(
-  { foundryData, imageBlob, name, mapPlacement }: FoundrySceneBatchEntry,
-  compressionMode: CompressionMode,
-  { onProgress, onStage, videoOptions, fogImportOptions = {} }: FoundrySceneUploadOptions,
-): Promise<SceneUpload> {
-  // The base map is placed unrotated at the origin, so express walls in the
-  // map's own frame (its corner, size and rotation inside the Foundry scene);
-  // otherwise a moved tile or rotated background leaves them misaligned.
-  const footprint = resolveFoundryMapFootprint(foundryData, mapPlacement);
-  const vttMapDataSource = convertFoundryToVTTData(foundryData, {
-    origin: { x: footprint.x, y: footprint.y },
-    mapSizePixels: { x: footprint.width, y: footprint.height },
-    sourceRotation: footprint.rotation,
-  });
-  const gridPixels = vttMapDataSource.resolution.pixels_per_grid;
-  // Foundry stretches a tile's image to the tile size, which a scene upload
-  // can only express through the image DPI. Non-uniform stretching cannot be
-  // represented, so the width decides.
-  const targetWidth =
-    typeof mapPlacement?.targetWidth === "number" &&
-    Number.isFinite(mapPlacement.targetWidth) &&
-    mapPlacement.targetWidth > 0
-      ? mapPlacement.targetWidth
-      : undefined;
-  const getSourceDpi = (mediaWidth: number): number =>
-    targetWidth && mediaWidth > 0 ? (gridPixels * mediaWidth) / targetWidth : gridPixels;
-
-  const optimizationOptions: OptimizationOptions = {
-    compressionMode,
-    maxSizeInMB: compressionMode === "high" ? 49 : 24,
-    maxMegapixels: compressionMode === "standard" ? 67 : 144,
-    maxDimension: videoOptions?.maxDimension,
-  };
-
-  const isVideo = imageBlob.type.startsWith("video/");
-  let finalBlob: Blob = imageBlob;
-  let fileExtension = isVideo ? (imageBlob.type.includes("mp4") ? "mp4" : "webm") : "png";
-
-  let effectiveDpi = gridPixels;
-
-  if (isVideo) {
-    const sizeInMb = imageBlob.size / (1024 * 1024);
-    if (compressionMode !== "none") {
-      if (sizeInMb > 500) {
-        throw new VideoCompressionError(
-          "VIDEO_COMPRESSION_SOURCE_TOO_LARGE",
-          `Video file is too large (${sizeInMb.toFixed(1)}MB). The maximum supported size for browser compression is 500MB.`,
-        );
-      }
-      const compressed = await compressVideo(imageBlob, compressionMode, onProgress, {
-        ...videoOptions,
-        onStage,
-      });
-      finalBlob = compressed.blob;
-      if (compressed.outputWidth > 0 && compressed.sourceWidth > 0) {
-        effectiveDpi =
-          getSourceDpi(compressed.sourceWidth) * (compressed.outputWidth / compressed.sourceWidth);
-      }
-      fileExtension = finalBlob.type.includes("webm") ? "webm" : "mp4";
-    } else if (targetWidth) {
-      effectiveDpi = getSourceDpi((await getVideoMetadata(imageBlob)).width);
-    }
-  } else {
-    const sourceDimensions = await getImageDimensions(imageBlob);
-    finalBlob = await optimizeImage(imageBlob, optimizationOptions, onProgress, onStage);
-    const finalDimensions = await getImageDimensions(finalBlob);
-    effectiveDpi = getAdjustedDpiAfterResize(
-      getSourceDpi(sourceDimensions.width),
-      sourceDimensions,
-      finalDimensions,
-    );
-    fileExtension = getImageExtensionFromMimeType(finalBlob.type, "png");
-  }
-  const imageFile = new File([finalBlob], `map.${fileExtension}`, { type: finalBlob.type });
-
-  const imageUpload = buildImageUpload(imageFile).dpi(effectiveDpi).name(name).build();
-
-  const defaultPosition: Vector2 = { x: 0, y: 0 };
-  const defaultScale: Vector2 = { x: 1, y: 1 };
-  const includeWalls = fogImportOptions.includeWalls ?? true;
-  const includeDrawings = fogImportOptions.includeDrawings ?? true;
-  const lightOptions = fogImportOptions.lightOptions;
-
-  const wallItems = includeWalls
-    ? await createWallItems(
-        vttMapDataSource,
-        defaultPosition,
-        defaultScale,
-        DEFAULT_NEW_SCENE_GRID_DPI,
-      )
-    : [];
-  let doorItems: Item[] = [];
-  let lightItems: Item[] = [];
-  let drawingItems: Item[] = [];
-  if (includeWalls && vttMapDataSource.portals && vttMapDataSource.portals.length > 0) {
-    doorItems = await createDoorItems(
-      vttMapDataSource,
-      defaultPosition,
-      defaultScale,
-      DEFAULT_NEW_SCENE_GRID_DPI,
-    );
-  }
-  if (includeDrawings && vttMapDataSource.drawings && vttMapDataSource.drawings.length > 0) {
-    drawingItems = await createDrawingItems(
-      vttMapDataSource,
-      defaultPosition,
-      defaultScale,
-      DEFAULT_NEW_SCENE_GRID_DPI,
-    );
-  }
-  if (vttMapDataSource.lights && vttMapDataSource.lights.length > 0) {
-    lightItems = await createLightItems(
-      vttMapDataSource,
-      defaultPosition,
-      defaultScale,
-      DEFAULT_NEW_SCENE_GRID_DPI,
-      lightOptions,
-    );
-  }
-  const allItems = [...wallItems, ...doorItems, ...drawingItems, ...lightItems];
-  const hasFogFeatures = wallItems.length > 0 || doorItems.length > 0 || lightItems.length > 0;
-
-  let sceneBuilder = buildSceneUpload().name(name).baseMap(imageUpload).gridType("SQUARE");
-
-  if (vttMapDataSource.gridScale) {
-    sceneBuilder.gridScale(vttMapDataSource.gridScale);
-  }
-
-  if (allItems.length > 0) {
-    sceneBuilder = sceneBuilder.items(allItems).fogFilled(hasFogFeatures);
-  }
-
-  return sceneBuilder.build();
 }
 
 export async function uploadMediaSceneWithWallData(
@@ -4245,7 +4123,7 @@ export async function uploadMediaSceneWithWallData(
   let sceneBuilder = buildSceneUpload()
     .name(normalizedName)
     .baseMap(imageUpload)
-    .gridType("SQUARE");
+    .gridType(vttMapDataSource.gridType ?? "SQUARE");
 
   if (vttMapDataSource.gridScale) {
     sceneBuilder.gridScale(vttMapDataSource.gridScale);
@@ -4284,15 +4162,31 @@ export type FoundryLogicalMapImportOptions = {
   anchorLayer?: FoundryLogicalMap["primaryLayer"];
 };
 
-export type FoundryLogicalMapImportResult = {
-  logicalMapId: string;
-  logicalMapLabel: string;
+type FoundryFeatureCounts = {
   wallCount: number;
   doorCount: number;
   lightCount: number;
   drawingItemCount: number;
 };
 
+export type FoundryLogicalMapImportResult = FoundryFeatureCounts & {
+  logicalMapId: string;
+  logicalMapLabel: string;
+  unmatchedFloors?: string[];
+  includedWholeFloor?: boolean;
+};
+
+type FoundryAnchorMapItem = Item & {
+  image?: { width?: unknown; height?: unknown };
+  grid?: { dpi?: unknown };
+};
+
+type FoundryBuiltFeatures = FoundryFeatureCounts & { items: Item[] };
+
+const hasUsableFoundryAnchor = (item: FoundryAnchorMapItem): boolean =>
+  [item.image?.width, item.image?.height, item.grid?.dpi]
+    .map(Number)
+    .every((value) => Number.isFinite(value) && value > 0);
 function rotateFogPathsOntoImage(items: Item[], imagePosition: Vector2, rotation: number): Item[] {
   const normalizedRotation = normalizeDegrees(rotation);
   if (normalizedRotation === 0) return items;
@@ -4392,12 +4286,8 @@ export async function addFoundryLogicalMapToExistingMap(
   if (!anchorId) {
     throw new Error("No selected OBR map was provided.");
   }
-  type AnchorMapItem = Item & {
-    image?: { width?: unknown; height?: unknown };
-    grid?: { dpi?: unknown };
-  };
   const anchorItems = await OBR.scene.items.getItems([anchorId]);
-  const selectedAnchorItem = anchorItems[0] as AnchorMapItem | undefined;
+  const selectedAnchorItem = anchorItems[0] as FoundryAnchorMapItem | undefined;
   if (!selectedAnchorItem || selectedAnchorItem.layer !== "MAP") {
     throw new Error("The selected OBR map is no longer available.");
   }
@@ -4405,6 +4295,13 @@ export async function addFoundryLogicalMapToExistingMap(
     options.anchorLayer && logicalMap.layers.some((layer) => layer.id === options.anchorLayer?.id)
       ? options.anchorLayer
       : logicalMap.primaryLayer;
+  if (options.scope === "full-scene" && getFoundryLevelViews(foundryData).length > 1) {
+    const result = await addFoundryFloorFeaturesToExistingMaps(foundryData, options, {
+      itemId: anchorId,
+      layer: requestedAnchorLayer,
+    });
+    return { logicalMapId: logicalMap.id, logicalMapLabel: logicalMap.label, ...result };
+  }
   // Overlay tiles are often moved around in Foundry after the module was
   // packaged, while the base map stays put. When the base map layer is on the
   // table too, anchor to it so a moved overlay cannot shift the walls.
@@ -4424,43 +4321,107 @@ export async function addFoundryLogicalMapToExistingMap(
       );
     });
     if (primaryLayerItems.length === 1) {
-      anchorItem = primaryLayerItems[0] as AnchorMapItem;
+      anchorItem = primaryLayerItems[0] as FoundryAnchorMapItem;
       anchorLayer = logicalMap.primaryLayer;
     }
   }
-  const imageWidth = Number(anchorItem.image?.width);
-  const imageHeight = Number(anchorItem.image?.height);
-  const imageDpi = Number(anchorItem.grid?.dpi);
-  if (
-    !Number.isFinite(imageWidth) ||
-    imageWidth <= 0 ||
-    !Number.isFinite(imageHeight) ||
-    imageHeight <= 0 ||
-    !Number.isFinite(imageDpi) ||
-    imageDpi <= 0
-  ) {
+  if (!hasUsableFoundryAnchor(anchorItem)) {
     throw new Error("The selected OBR item does not contain usable map dimensions.");
   }
 
+  const floor = readFoundryMapIdentity(anchorItem.metadata?.[FOUNDRY_MAP_IDENTITY_KEY])?.floor;
   const scope = options.scope ?? "selected-map";
-  const selectedData = selectFoundryLogicalMapFeatures(foundryData, logicalMap, scope);
-  const processedData = convertFoundryToVTTData(selectedData, {
-    origin: {
-      x: anchorLayer.footprint.x,
-      y: anchorLayer.footprint.y,
-    },
-    mapSizePixels: {
-      x: anchorLayer.footprint.width,
-      y: anchorLayer.footprint.height,
-    },
-    sourceRotation: anchorLayer.footprint.rotation,
-  });
+  const floorScene = floor
+    ? getFoundryLevelViews(foundryData).find(({ level }) => level?._id === floor.levelId)?.scene
+    : undefined;
+  const selectedData =
+    floorScene ??
+    selectFoundryLogicalMapFeatures(foundryData, logicalMap, floor ? "selected-map" : scope);
   const targetDpi = await OBR.scene.grid.getDpi();
+  const { items, ...counts } = await buildFoundryFeaturesAtAnchor(
+    selectedData,
+    anchorItem,
+    anchorLayer,
+    targetDpi,
+    options,
+  );
+  await addFoundryAnchoredFeatures(items, counts);
+  return {
+    logicalMapId: logicalMap.id,
+    logicalMapLabel: logicalMap.label,
+    includedWholeFloor: !!floorScene,
+    ...counts,
+  };
+}
+
+export async function addFoundryFloorFeaturesToExistingMaps(
+  foundryData: FoundryVTTData,
+  options: FoundryLogicalMapImportOptions,
+  preferred?: { itemId: string; layer: FoundryVisualLayer },
+): Promise<FoundryFeatureCounts & { unmatchedFloors: string[]; matchedFloorCount: number }> {
+  if (!(await OBR.scene.isReady())) {
+    throw new Error("Scene is not ready. Please wait for the scene to finish loading.");
+  }
+  const plan = buildFoundryScenePlan(foundryData);
+  const floors = getFoundryLevelViews(foundryData);
+  const maps = (await OBR.scene.items.getItems((item) => item.layer === "MAP")).filter(
+    hasUsableFoundryAnchor,
+  ) as FoundryAnchorMapItem[];
+  const mapsById = new Map(maps.map((item) => [item.id, item]));
+  const anchors = resolveFoundryFloorAnchors(
+    plan,
+    floors.map(({ level }) => level),
+    maps.map((item) => ({
+      id: item.id,
+      identity: readFoundryMapIdentity(item.metadata?.[FOUNDRY_MAP_IDENTITY_KEY]),
+    })),
+    preferred,
+  );
+  const targetDpi = await OBR.scene.grid.getDpi();
+  const unmatchedFloors: string[] = [];
+  const items: Item[] = [];
+  const counts = { wallCount: 0, doorCount: 0, lightCount: 0, drawingItemCount: 0 };
+  for (const { level, scene } of floors) {
+    const anchor = anchors.get(level._id);
+    const map = anchor && mapsById.get(anchor.itemId);
+    if (!anchor || !map) {
+      unmatchedFloors.push(level.name?.trim() || level._id);
+      continue;
+    }
+    const built = await buildFoundryFeaturesAtAnchor(scene, map, anchor.layer, targetDpi, options);
+    items.push(...built.items);
+    counts.wallCount += built.wallCount;
+    counts.doorCount += built.doorCount;
+    counts.lightCount += built.lightCount;
+    counts.drawingItemCount += built.drawingItemCount;
+  }
+  await addFoundryAnchoredFeatures(items, counts);
+  return { ...counts, unmatchedFloors, matchedFloorCount: anchors.size };
+}
+
+async function buildFoundryFeaturesAtAnchor(
+  selectedData: FoundryVTTData,
+  anchorItem: FoundryAnchorMapItem,
+  anchorLayer: FoundryVisualLayer | undefined,
+  targetDpi: number,
+  options: FoundryLogicalMapImportOptions,
+): Promise<FoundryBuiltFeatures> {
+  const floor = readFoundryMapIdentity(anchorItem.metadata?.[FOUNDRY_MAP_IDENTITY_KEY])?.floor;
+  const frame = floor ?? anchorLayer?.footprint;
+  if (!frame) throw new Error("The Foundry map does not have a usable alignment frame.");
+  const imageWidth = Number(anchorItem.image?.width);
+  const imageHeight = Number(anchorItem.image?.height);
+  const imageDpi = Number(anchorItem.grid?.dpi);
+  const processedData = convertFoundryToVTTData(selectedData, {
+    origin: { x: frame.x, y: frame.y },
+    mapSizePixels: { x: frame.width, y: frame.height },
+    sourceRotation: frame.rotation,
+  });
   const anchorScale = anchorItem.scale ?? { x: 1, y: 1 };
   const renderedWidth = ((imageWidth * targetDpi) / imageDpi) * anchorScale.x;
   const renderedHeight = ((imageHeight * targetDpi) / imageDpi) * anchorScale.y;
-  const sourceWidth = anchorLayer.footprint.width;
-  const sourceHeight = anchorLayer.footprint.height;
+  const sourceWidth = frame.width;
+  const sourceHeight = frame.height;
   const sourceGridSize = processedData.resolution.pixels_per_grid;
   const importScale = {
     x: (renderedWidth / sourceWidth) * (sourceGridSize / targetDpi),
@@ -4487,20 +4448,21 @@ export async function addFoundryLogicalMapToExistingMap(
     position,
     anchorItem.rotation,
   );
-  if (allItems.length > 0) {
-    await addItemsInBatches(allItems, BATCH_SIZE);
-    if (wallItems.length > 0 || doorItems.length > 0 || lightItems.length > 0) {
-      await OBR.scene.fog.setFilled(true);
-    }
-  }
   return {
-    logicalMapId: logicalMap.id,
-    logicalMapLabel: logicalMap.label,
+    items: allItems,
     wallCount: wallItems.length,
     doorCount: doorItems.length,
     lightCount: lightItems.length,
     drawingItemCount: drawingItems.length,
   };
+}
+
+async function addFoundryAnchoredFeatures(items: Item[], counts: FoundryFeatureCounts) {
+  if (items.length === 0) return;
+  await addItemsInBatches(items, BATCH_SIZE);
+  if (counts.wallCount > 0 || counts.doorCount > 0 || counts.lightCount > 0) {
+    await OBR.scene.fog.setFilled(true);
+  }
 }
 
 export async function addItemsFromData(

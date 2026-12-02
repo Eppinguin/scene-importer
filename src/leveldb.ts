@@ -535,6 +535,7 @@ function collectLatestEntriesByPrefix(
  */
 export function extractScenesFromLevelDB(
   ldbBuffers: ArrayBuffer[],
+  deletedSceneIds?: Set<string>,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
 ): any[] {
   const sceneDocsByKey = collectLatestEntriesByPrefix(ldbBuffers, "!scenes!");
@@ -542,7 +543,7 @@ export function extractScenesFromLevelDB(
     parseLevelDbFileEntries(buffer, "!scenes"),
   );
 
-  type EmbeddedSceneCollectionKind = "tiles" | "walls" | "lights" | "drawings";
+  type EmbeddedSceneCollectionKind = "tiles" | "walls" | "lights" | "drawings" | "levels";
 
   const parseEmbeddedSceneCollectionKey = (
     key: string,
@@ -697,6 +698,10 @@ export function extractScenesFromLevelDB(
         typeof candidate.angle === "number"
       );
     }
+    if (kind === "levels") {
+      const level = candidate as { background?: unknown; elevation?: unknown };
+      return typeof level.background === "object" || typeof level.elevation === "object";
+    }
     if (kind === "tiles") {
       return (
         (typeof candidate.img === "string" && candidate.img.trim().length > 0) ||
@@ -812,12 +817,15 @@ export function extractScenesFromLevelDB(
   const sceneWallsBySceneId = extractEmbeddedSceneCollection("walls");
   const sceneLightsBySceneId = extractEmbeddedSceneCollection("lights");
   const sceneDrawingsBySceneId = extractEmbeddedSceneCollection("drawings");
+  // Foundry v14 keeps scene backgrounds in embedded levels.
+  const sceneLevelsBySceneId = extractEmbeddedSceneCollection("levels");
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const sceneMap = new Map<string, any>();
 
   for (const [key, entry] of sceneDocsByKey) {
     if (entry.deleted || entry.value === null) {
+      if (entry.deleted) deletedSceneIds?.add(key.slice("!scenes!".length));
       continue;
     }
 
@@ -842,6 +850,9 @@ export function extractScenesFromLevelDB(
             id,
             "drawings",
           ) ?? scene.drawings;
+        scene.levels =
+          hydrateReferenceCollection(scene.levels, sceneLevelsBySceneId.get(id), id, "levels") ??
+          scene.levels;
       }
       sceneMap.set(id, scene);
     } catch {
@@ -908,6 +919,7 @@ export function extractFoldersFromLevelDB(
  */
 export function extractScenesFromAdventureLevelDB(
   ldbBuffers: ArrayBuffer[],
+  deletedAdventureIds?: Set<string>,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
 ): any[] {
   const adventureDocsByKey = collectLatestEntriesByPrefix(ldbBuffers, "!adventures!");
@@ -915,8 +927,9 @@ export function extractScenesFromAdventureLevelDB(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const sceneMap = new Map<string, any>();
 
-  for (const entry of adventureDocsByKey.values()) {
+  for (const [key, entry] of adventureDocsByKey) {
     if (entry.deleted || entry.value === null) {
+      if (entry.deleted) deletedAdventureIds?.add(key.slice("!adventures!".length));
       continue;
     }
 
@@ -937,4 +950,22 @@ export function extractScenesFromAdventureLevelDB(
   }
 
   return Array.from(sceneMap.values());
+}
+
+/**
+ * Extract the folders embedded inside Adventure documents, which group the
+ * adventure's scenes the way they were organised when it was built.
+ */
+export function extractFoldersFromAdventureLevelDB(ldbBuffers: ArrayBuffer[]): unknown[] {
+  const folders: unknown[] = [];
+  for (const entry of collectLatestEntriesByPrefix(ldbBuffers, "!adventures!").values()) {
+    if (entry.deleted || entry.value === null) continue;
+    try {
+      const adventure = JSON.parse(entry.value) as { folders?: unknown[] };
+      if (Array.isArray(adventure.folders)) folders.push(...adventure.folders);
+    } catch {
+      // Skip entries that aren't valid JSON
+    }
+  }
+  return folders;
 }
