@@ -51,11 +51,10 @@ function getTheme(theme?: Theme) {
               caretColor: muiTheme.palette.text.primary,
               borderRadius: 16,
             },
-            "&:-webkit-autofill:hover, &:-webkit-autofill:focus, &:-webkit-autofill:active":
-              {
-                WebkitTextFillColor: muiTheme.palette.text.primary,
-                WebkitBoxShadow: `0 0 0 100px ${muiTheme.palette.background.paper} inset`,
-              },
+            "&:-webkit-autofill:hover, &:-webkit-autofill:focus, &:-webkit-autofill:active": {
+              WebkitTextFillColor: muiTheme.palette.text.primary,
+              WebkitBoxShadow: `0 0 0 100px ${muiTheme.palette.background.paper} inset`,
+            },
           }),
         },
       },
@@ -63,11 +62,7 @@ function getTheme(theme?: Theme) {
   });
 }
 
-export function PluginThemeProvider({
-  children,
-}: {
-  children?: React.ReactNode;
-}) {
+export function PluginThemeProvider({ children }: { children?: React.ReactNode }) {
   const [theme, setTheme] = useState<MuiTheme>(() => getTheme());
 
   useEffect(() => {
