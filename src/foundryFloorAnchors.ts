@@ -13,15 +13,30 @@ export function resolveFoundryFloorAnchors(
   const layers = plan.maps.flatMap((map) =>
     map.layers.map((layer) => ({ layer, map, primary: layer.id === map.primaryLayer.id })),
   );
+  const preferredIdentity = items.find(({ id }) => id === preferred?.itemId)?.identity;
+  const preferredLevelId = preferredIdentity?.floor?.levelId ?? preferredIdentity?.levelId;
+  // A world re-export can change the scene ID while keeping its floor and layer IDs.
+  // The clicked map can establish which set of placed floors belongs to that export.
+  const sourceSceneId =
+    preferredIdentity &&
+    preferredLevelId &&
+    preferred?.layer?.id === preferredIdentity.layerId &&
+    preferred.layer.levelIds.includes(preferredLevelId)
+      ? preferredIdentity.sceneId
+      : plan.sceneId;
+  const isReexport = sourceSceneId !== plan.sceneId;
   const resolved = new Map<string, Anchor>();
   for (const level of levels) {
     const candidates = items.flatMap(({ id, identity }) => {
       const explicitlyOnFloor = identity?.floor?.levelId ?? identity?.levelId;
-      if (identity?.sceneId === plan.sceneId) {
+      if (identity?.sceneId === sourceSceneId) {
         if (explicitlyOnFloor && explicitlyOnFloor !== level._id) return [];
-        const matches = layers.filter(({ layer }) => layer.id === identity.layerId);
+        const matches = layers.filter(
+          ({ layer }) =>
+            layer.id === identity.layerId && (!isReexport || layer.levelIds.includes(level._id)),
+        );
         const match = matches.find(({ map }) => map.id === identity.logicalMapId) ?? matches[0];
-        if (identity.floor) {
+        if (identity.floor && (!isReexport || match)) {
           return [{ itemId: id, layerId: identity.layerId, layer: match?.layer, priority: 0 }];
         }
         if (

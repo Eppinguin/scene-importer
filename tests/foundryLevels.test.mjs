@@ -259,6 +259,81 @@ test("full-scene floor anchors keep ordinary and composited floors separate", ()
   assert.equal(ambiguous.get("upper").itemId, "right-map");
 });
 
+test("full-scene floor anchors follow the clicked map's scene ID after re-export", () => {
+  const scene = v14Scene();
+  const packaged = buildFoundryScenePlan(scene);
+  const exported = buildFoundryScenePlan({
+    ...scene,
+    _id: undefined,
+    _stats: { exportSource: { uuid: "Scene.worldCopy" } },
+  });
+  assert.notEqual(exported.sceneId, packaged.sceneId);
+
+  const placed = (levelId, extra = {}) => {
+    const map = packaged.maps.find(({ levelIds }) => levelIds.includes(levelId));
+    return {
+      id: levelId,
+      identity: {
+        version: 1,
+        sceneId: packaged.sceneId,
+        logicalMapId: map.id,
+        layerId: map.primaryLayer.id,
+        levelId,
+        ...extra,
+      },
+    };
+  };
+  const ground = placed("ground", {
+    floor: { levelId: "ground", x: -10, y: 0, width: 1010, height: 800 },
+  });
+  const upper = placed("upper");
+  const unrelatedGround = {
+    ...placed("ground", { sceneId: exported.sceneId }),
+    id: "other-ground",
+  };
+  const preferred = {
+    itemId: upper.id,
+    layer: exported.maps.find(({ levelIds }) => levelIds.includes("upper")).primaryLayer,
+  };
+  const anchors = resolveFoundryFloorAnchors(
+    exported,
+    scene.levels,
+    [unrelatedGround, upper, ground],
+    preferred,
+  );
+  assert.equal(anchors.get("ground")?.itemId, ground.id);
+  assert.equal(anchors.get("upper")?.itemId, upper.id);
+
+  const duplicatedGround = resolveFoundryFloorAnchors(
+    exported,
+    scene.levels,
+    [upper, ground, { ...ground, id: "ground-copy" }],
+    preferred,
+  );
+  assert.equal(duplicatedGround.has("ground"), false);
+  assert.equal(duplicatedGround.get("upper")?.itemId, upper.id);
+
+  const staleGround = { ...ground, identity: { ...ground.identity, layerId: "removed-tile" } };
+  const staleLayer = resolveFoundryFloorAnchors(
+    exported,
+    scene.levels,
+    [upper, staleGround],
+    preferred,
+  );
+  assert.equal(staleLayer.has("ground"), false);
+  assert.equal(staleLayer.get("upper")?.itemId, upper.id);
+
+  assert.equal(resolveFoundryFloorAnchors(exported, scene.levels, [upper, ground]).size, 0);
+  const wrongLayer = exported.maps.find(({ levelIds }) => levelIds.includes("ground")).primaryLayer;
+  assert.equal(
+    resolveFoundryFloorAnchors(exported, scene.levels, [upper, ground], {
+      itemId: upper.id,
+      layer: wrongLayer,
+    }).size,
+    0,
+  );
+});
+
 test("titles outside stacked maps follow their tagged floor", () => {
   const scene = v14Scene();
   scene.drawings = [

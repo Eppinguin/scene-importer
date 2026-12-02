@@ -29,7 +29,7 @@ All notable changes to Scene Importer are documented here.
 - **Single-image Foundry scenes keep their map identity.** After picking the uploaded map in Owlbear Rodeo, it can be matched automatically when importing features from the corresponding scene JSON.
 
 - **Secret and locked Foundry doors.** Secret doors used to leave a gap in the wall, and locked doors imported open. Both now import as closed doors.
-- **Foundry scene JSON lines up with maps from a module ZIP.** Walls, doors, lights and drawings from a scene you exported from your own Foundry world now land on maps that were imported earlier from the module ZIP. This works from the right-click menu and the main importer window. Previously they were shifted, because Foundry's "Export Data" leaves out the scene id the importer used to recognise the maps.
+- **Foundry scene JSON lines up with maps from a module ZIP.** The importer can use the scene ID in the export metadata to align walls, doors, lights and drawings with previously imported maps. If a v14 world export has a different scene ID, use **Import Entire Scene** from a placed map whose floor and layer are still present in the export.
 - **Overlay tiles moved in Foundry no longer shift walls.** Features are lined up against the scene's base map image rather than an overlay tile that may have moved since the module was packaged.
 - **Text above a map is no longer dropped.** Map titles and other text drawn just outside a map's edge (Foundry interface drawings) are now imported along with the map instead of being skipped.
 - **Rotated maps and tiles** are placed correctly. They were previously offset because Owlbear Rodeo rotates around a different point than Foundry.
