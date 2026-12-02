@@ -13,6 +13,8 @@ export type FoundryMapIdentity = {
     width: number;
     height: number;
     rotation?: number;
+    mirrorX?: boolean;
+    mirrorY?: boolean;
   };
 };
 
@@ -41,8 +43,14 @@ export const readFoundryMapIdentity = (value: unknown): FoundryMapIdentity | nul
     floor.height > 0
       ? {
           floor: {
-            ...floor,
+            levelId: floor.levelId,
+            x: floor.x,
+            y: floor.y,
+            width: floor.width,
+            height: floor.height,
             rotation: Number.isFinite(floor.rotation) ? floor.rotation : undefined,
+            ...(floor.mirrorX === true && { mirrorX: true }),
+            ...(floor.mirrorY === true && { mirrorY: true }),
           },
         }
       : {}),

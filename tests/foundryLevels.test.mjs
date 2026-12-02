@@ -9,7 +9,11 @@ import {
 import { layoutFoundryFloorArtwork, planFoundryFloorArtwork } from "../src/foundryFloorArtwork.ts";
 import { readFoundryMapIdentity } from "../src/foundryMapMetadata.ts";
 import { resolveFoundryFloorAnchors } from "../src/foundryFloorAnchors.ts";
-import { buildFoundryScenePlan } from "../src/foundryScenePlan.ts";
+import {
+  buildFoundryScenePlan,
+  findFoundryMapLayer,
+  selectFoundryLogicalMapFeatures,
+} from "../src/foundryScenePlan.ts";
 import { getFoundrySceneMapImagePaths, getFoundrySceneMapSources } from "../src/foundryZip.ts";
 
 const wall = (id, x, levels) => ({ _id: id, c: [x, 100, x, 500], door: 0, levels });
@@ -81,6 +85,45 @@ test("an untagged tile covering both floors does not merge them", () => {
   assert.equal(plan.maps.length, 2);
 });
 
+test("shared ground artwork keeps each floor's selected-map features separate", () => {
+  const scene = v14Scene();
+  scene.tiles = [
+    {
+      _id: "shared",
+      x: 0,
+      y: 0,
+      width: 1000,
+      height: 800,
+      texture: { src: "maps/shared.webp" },
+      levels: ["ground", "upper"],
+    },
+  ];
+
+  const plan = buildFoundryScenePlan(scene);
+  const [ground, upper] = plan.maps;
+  assert.deepEqual(
+    plan.maps.map(({ levelIds }) => levelIds),
+    [["ground"], ["upper"]],
+  );
+  assert.ok(plan.maps.every(({ layers }) => layers.some(({ id }) => id === "shared")));
+  assert.equal(findFoundryMapLayer(plan.maps, "shared"), undefined);
+  assert.equal(findFoundryMapLayer(plan.maps, "shared", "upper", ground.id).map.id, upper.id);
+  assert.deepEqual(
+    selectFoundryLogicalMapFeatures(scene, ground, "selected-map").walls.map(({ _id }) => _id),
+    ["g1", "both"],
+  );
+  assert.deepEqual(
+    selectFoundryLogicalMapFeatures(scene, upper, "selected-map").walls.map(({ _id }) => _id),
+    ["u1", "both"],
+  );
+
+  scene.levels.forEach((level) => {
+    level.background = {};
+  });
+  const tileOnly = buildFoundryScenePlan(scene);
+  assert.equal(new Set(tileOnly.maps.map(({ id }) => id)).size, 2);
+});
+
 test("splitting a v14 scene keeps each floor's placeables and untagged ones on every floor", () => {
   const views = splitFoundrySceneByLevel(v14Scene());
   assert.deepEqual(
@@ -108,7 +151,7 @@ test("a floor drawn only with tiles still splits from the others", () => {
       y: 0,
       width: 1000,
       height: 800,
-      texture: { src: "maps/attic.webp" },
+      texture: { src: "maps/attic.webp", scaleX: -1, scaleY: -1 },
       levels: ["upper"],
     },
   ];
@@ -120,7 +163,11 @@ test("a floor drawn only with tiles still splits from the others", () => {
       ["upper", ["maps/attic.webp"]],
     ],
   );
-  assert.equal(buildFoundryScenePlan(scene).maps.length, 2);
+  const plan = buildFoundryScenePlan(scene);
+  assert.equal(plan.maps.length, 2);
+  const upper = plan.maps.find(({ levelIds }) => levelIds.includes("upper"));
+  assert.equal(upper.primaryLayer.footprint.mirrorX, true);
+  assert.equal(upper.primaryLayer.footprint.mirrorY, true);
 });
 
 test("an image paired with a v14 scene picks the floor with that file name", () => {
@@ -209,6 +256,29 @@ test("floor artwork preserves scene coordinates for shifted tile-only floors", (
   assert.equal(plan.anchor.id, "attic");
   const { frame } = layoutFoundryFloorArtwork(scene, plan.layers);
   assert.deepEqual(frame, { x: -63, y: 0, width: 1063, height: 1013 });
+});
+
+test("composited tiles preserve declared dimensions and texture mirroring", () => {
+  const scene = v14Scene();
+  scene.tiles = [
+    {
+      _id: "mirrored",
+      x: 25,
+      y: 50,
+      width: 400,
+      height: 200,
+      texture: { src: "mirrored.webp", scaleX: -2, scaleY: 3 },
+    },
+  ];
+  const source = getFoundrySceneMapSources(scene).find(({ id }) => id === "mirrored");
+  const {
+    layers: [layer],
+    frame,
+  } = layoutFoundryFloorArtwork(scene, [{ source, opacity: 1 }]);
+
+  assert.deepEqual(frame, { x: 25, y: 50, width: 400, height: 200 });
+  assert.equal(layer.scaleX, -1);
+  assert.equal(layer.scaleY, 1);
 });
 
 test("floor image inference exposes ambiguous filenames instead of choosing the first floor", () => {

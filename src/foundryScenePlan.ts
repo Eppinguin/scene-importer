@@ -13,8 +13,10 @@ import {
   getFoundryLevelBackgroundPath,
   getFoundryLevelBackgroundShift,
   getFoundrySceneLevels,
+  splitFoundrySceneByLevel,
 } from "./foundryLevels.ts";
 import { classifyFoundryTileOverlay } from "./foundryOverhead.ts";
+import { getImagePlacementScale } from "./mapLayout.ts";
 
 export type FoundryPoint = { x: number; y: number };
 
@@ -24,6 +26,8 @@ export type FoundryMapFootprint = {
   width: number;
   height: number;
   rotation: number;
+  mirrorX?: boolean;
+  mirrorY?: boolean;
   polygon: FoundryPoint[];
 };
 
@@ -152,15 +156,28 @@ const buildFootprint = (
   width: number,
   height: number,
   rotation: number,
+  scaleX = 1,
+  scaleY = 1,
 ): FoundryMapFootprint => {
-  const center = { x: x + width / 2, y: y + height / 2 };
+  const scaledWidth = width * Math.abs(scaleX);
+  const scaledHeight = height * Math.abs(scaleY);
+  const center = { x: x + scaledWidth / 2, y: y + scaledHeight / 2 };
   const polygon = [
     { x, y },
-    { x: x + width, y },
-    { x: x + width, y: y + height },
-    { x, y: y + height },
+    { x: x + scaledWidth, y },
+    { x: x + scaledWidth, y: y + scaledHeight },
+    { x, y: y + scaledHeight },
   ].map((point) => rotatePoint(point, center, rotation));
-  return { x, y, width, height, rotation, polygon };
+  return {
+    x,
+    y,
+    width: scaledWidth,
+    height: scaledHeight,
+    rotation,
+    polygon,
+    mirrorX: scaleX < 0,
+    mirrorY: scaleY < 0,
+  };
 };
 
 const signedPolygonArea = (polygon: FoundryPoint[]): number => {
@@ -272,6 +289,8 @@ export type FoundryMapPlacementHint = {
   targetWidth?: number;
   targetHeight?: number;
   rotation?: number;
+  scaleX?: number;
+  scaleY?: number;
 };
 
 // Where one map image sits in scene pixels. Without a placement the image is
@@ -294,6 +313,8 @@ export const resolveFoundryMapFootprint = (
       width > 0 ? width : scene.width,
       height > 0 ? height : scene.height,
       finiteNumber(placement.rotation),
+      getImagePlacementScale(placement.scaleX, width),
+      getImagePlacementScale(placement.scaleY, height),
     );
   }
   const gridSize = getGridSize(scene);
@@ -306,6 +327,8 @@ export const resolveFoundryMapFootprint = (
     scene.width,
     scene.height,
     finiteNumber(scene.background?.rotation),
+    finiteNumber(scene.background?.scaleX, 1),
+    finiteNumber(scene.background?.scaleY, 1),
   );
 };
 
@@ -332,6 +355,8 @@ const buildVisualLayers = (scene: FoundryVTTData): FoundryVisualLayer[] => {
         scene.width,
         scene.height,
         rotation,
+        finiteNumber(scene.background?.scaleX, 1),
+        finiteNumber(scene.background?.scaleY, 1),
       ),
       elevation: finiteNumber(initialLevel?.elevation?.bottom),
       z: 0,
@@ -356,6 +381,8 @@ const buildVisualLayers = (scene: FoundryVTTData): FoundryVisualLayer[] => {
         scene.width,
         scene.height,
         finiteNumber(level.textures?.rotation),
+        finiteNumber(level.textures?.scaleX, 1),
+        finiteNumber(level.textures?.scaleY, 1),
       ),
       elevation: finiteNumber(level.elevation?.bottom),
       z: 0,
@@ -384,7 +411,15 @@ const buildVisualLayers = (scene: FoundryVTTData): FoundryVisualLayer[] => {
       sourceIndex: index,
       kind: "tile",
       path,
-      footprint: buildFootprint(x, y, width, height, rotation),
+      footprint: buildFootprint(
+        x,
+        y,
+        width,
+        height,
+        rotation,
+        getImagePlacementScale(tile.texture?.scaleX, width),
+        getImagePlacementScale(tile.texture?.scaleY, height),
+      ),
       elevation: finiteNumber(tile.elevation),
       z: finiteNumber(tile.z),
       sort: finiteNumber(tile.sort),
@@ -419,17 +454,20 @@ const buildLayerGroups = (layers: FoundryVisualLayer[]): FoundryVisualLayer[][] 
     }
     return current;
   };
-  // Level ids per group, so a tile shown on every level can't chain floors together.
-  const groupLevelIds = layers.map((layer) => layer.levelIds);
+  const groupLevels = layers.map(({ levelIds }) => levelIds);
   const union = (left: number, right: number) => {
     const leftRoot = find(left);
     const rightRoot = find(right);
     if (leftRoot === rightRoot) return;
-    if (!sharesLevel(groupLevelIds[leftRoot], groupLevelIds[rightRoot])) return;
+    const leftLevels = groupLevels[leftRoot];
+    const rightLevels = groupLevels[rightRoot];
+    if (!sharesLevel(leftLevels, rightLevels)) return;
     parent[rightRoot] = leftRoot;
-    groupLevelIds[leftRoot] = Array.from(
-      new Set([...groupLevelIds[leftRoot], ...groupLevelIds[rightRoot]]),
-    );
+    // Keep the common floor constraint when a shared layer joins a group.
+    groupLevels[leftRoot] =
+      leftLevels.length && rightLevels.length
+        ? leftLevels.filter((id) => rightLevels.includes(id))
+        : [...leftLevels, ...rightLevels];
   };
   for (let left = 0; left < layers.length; left++) {
     for (let right = left + 1; right < layers.length; right++) {
@@ -519,6 +557,7 @@ const countFeatureSupport = (
 const buildDraftMaps = (
   scene: FoundryVTTData,
   groups: FoundryVisualLayer[][],
+  levelId?: string,
 ): LogicalMapDraft[] => {
   const drafts = groups.map((layers) => {
     const primaryLayer = choosePrimaryLayer(layers);
@@ -527,9 +566,14 @@ const buildDraftMaps = (
       .sort()
       .join("|");
     const sceneId = resolveFoundrySceneId(scene);
+    // The same set of shared layers can be the entire artwork on several floors.
+    const levelSuffix =
+      levelId && layers.every(({ levelIds }) => levelIds.length !== 1) ? `::level:${levelId}` : "";
     return {
-      id: `${sceneId}::logical-map::${sortedLayerIds}`,
-      levelIds: Array.from(new Set(layers.flatMap((layer) => layer.levelIds))),
+      id: `${sceneId}::logical-map::${sortedLayerIds}${levelSuffix}`,
+      levelIds: levelId
+        ? [levelId]
+        : Array.from(new Set(layers.flatMap((layer) => layer.levelIds))),
       footprint: primaryLayer.footprint,
       layers: [...layers].sort((left, right) => layerOrder(left) - layerOrder(right)),
       primaryLayer,
@@ -702,15 +746,23 @@ export function buildFoundryScenePlan(scene: FoundryVTTData): FoundryScenePlan {
     };
   }
 
-  const drafts = buildDraftMaps(scene, buildLayerGroups(layers));
-  const filtered = filterMapDrafts(drafts);
-  const maps = [...filtered.maps].sort((left, right) => {
-    const yDifference = left.footprint.y - right.footprint.y;
-    if (Math.abs(yDifference) > Math.min(left.footprint.height, right.footprint.height) * 0.25) {
-      return yDifference;
-    }
-    return left.footprint.x - right.footprint.x;
+  // Compose each mapped floor independently. Shared tiles are available on
+  // every matching floor without connecting their logical maps.
+  const floorDrafts = splitFoundrySceneByLevel(scene).map(({ level, scene: floor }) => {
+    const floorLayers = level
+      ? layers.filter(({ levelIds }) => sharesLevel([level._id], levelIds))
+      : layers;
+    return filterMapDrafts(buildDraftMaps(floor, buildLayerGroups(floorLayers), level?._id));
   });
+  const maps = floorDrafts
+    .flatMap(({ maps }) => maps)
+    .sort((left, right) => {
+      const yDifference = left.footprint.y - right.footprint.y;
+      if (Math.abs(yDifference) > Math.min(left.footprint.height, right.footprint.height) * 0.25) {
+        return yDifference;
+      }
+      return left.footprint.x - right.footprint.x;
+    });
   const labels = buildMapLabels(scene, maps);
   const wallAssignments = maps.map(() => [] as number[]);
   const lightAssignments = maps.map(() => [] as number[]);
@@ -814,7 +866,7 @@ export function buildFoundryScenePlan(scene: FoundryVTTData): FoundryScenePlan {
   return {
     sceneId,
     maps: logicalMaps,
-    ignoredLayers: filtered.ignored.flatMap((draft) => draft.layers),
+    ignoredLayers: floorDrafts.flatMap(({ ignored }) => ignored.flatMap(({ layers }) => layers)),
     ambiguousWallIndexes,
     ambiguousLightIndexes,
     ambiguousDrawingIndexes,
@@ -822,6 +874,23 @@ export function buildFoundryScenePlan(scene: FoundryVTTData): FoundryScenePlan {
     unassignedLightIndexes,
     unassignedDrawingIndexes,
   };
+}
+
+export function findFoundryMapLayer(
+  maps: FoundryLogicalMap[],
+  layerId: string,
+  levelId?: string,
+  logicalMapId?: string,
+): { map: FoundryLogicalMap; layer: FoundryVisualLayer } | undefined {
+  const matches = maps.flatMap((map) => {
+    if (levelId && !map.levelIds.includes(levelId)) return [];
+    const layer = map.layers.find(({ id }) => id === layerId);
+    return layer ? [{ map, layer }] : [];
+  });
+  return (
+    matches.find(({ map }) => map.id === logicalMapId) ??
+    (matches.length === 1 ? matches[0] : undefined)
+  );
 }
 
 export function selectFoundryLogicalMapFeatures(

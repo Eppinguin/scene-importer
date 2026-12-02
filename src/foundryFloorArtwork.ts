@@ -6,6 +6,7 @@ import {
   type FoundrySceneLevel,
 } from "./foundryLevels.ts";
 import type { FoundrySceneMapSource } from "./foundryZip.ts";
+import { getImagePlacementScale } from "./mapLayout.ts";
 import type { FoundryVTTData } from "./vttTypes.ts";
 
 type ArtworkLayer = {
@@ -99,12 +100,16 @@ export function layoutFoundryFloorArtwork(
     const {
       x = 0,
       y = 0,
-      targetWidth: width = scene.width,
-      targetHeight: height = scene.height,
+      targetWidth,
+      targetHeight,
       rotation = 0,
-      scaleX = 1,
-      scaleY = 1,
+      scaleX: textureScaleX,
+      scaleY: textureScaleY,
     } = layer.source.placement ?? {};
+    const width = targetWidth ?? scene.width;
+    const height = targetHeight ?? scene.height;
+    const scaleX = getImagePlacementScale(textureScaleX, targetWidth);
+    const scaleY = getImagePlacementScale(textureScaleY, targetHeight);
     const radians = (rotation * Math.PI) / 180;
     const cos = Math.abs(Math.cos(radians));
     const sin = Math.abs(Math.sin(radians));

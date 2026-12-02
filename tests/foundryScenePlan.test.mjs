@@ -289,6 +289,37 @@ test("without a placement the footprint is the padded, shifted background", () =
   );
 });
 
+test("scene and floor background anchors preserve the rendered size and mirroring", () => {
+  const legacy = scene({
+    width: 1000,
+    height: 800,
+    tiles: [],
+    background: { src: "legacy.webp", scaleX: -0.5, scaleY: 2, rotation: 30 },
+  });
+  const leveled = {
+    ...legacy,
+    img: undefined,
+    background: undefined,
+    levels: [
+      { _id: "floor", background: { src: "floor.webp" }, textures: { scaleX: 2, scaleY: -0.5 } },
+    ],
+  };
+  const [legacyMap] = buildFoundryScenePlan(legacy).maps;
+  const [floorMap] = buildFoundryScenePlan(leveled).maps;
+  const { width, height, rotation, mirrorX, mirrorY } = legacyMap.primaryLayer.footprint;
+  assert.deepEqual(
+    { width, height, rotation, mirrorX, mirrorY },
+    { width: 500, height: 1600, rotation: 30, mirrorX: true, mirrorY: false },
+  );
+  const {
+    width: floorWidth,
+    height: floorHeight,
+    mirrorX: floorMirrorX,
+    mirrorY: floorMirrorY,
+  } = floorMap.primaryLayer.footprint;
+  assert.deepEqual([floorWidth, floorHeight, floorMirrorX, floorMirrorY], [2000, 400, false, true]);
+});
+
 test("Foundry hex grids map to Owlbear hex orientations", () => {
   const withGrid = (grid, extra = {}) => ({ width: 1, height: 1, grid, ...extra });
   assert.equal(getFoundryOwlbearGridType(withGrid({ size: 100, type: 1 })), "SQUARE");

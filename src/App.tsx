@@ -38,6 +38,7 @@ import {
   clearMapSelectionState,
 } from "./importVTT";
 import OBR, { type Theme } from "@owlbear-rodeo/sdk";
+import { canContinueMapSelection } from "./mapSelection";
 import JSZip from "jszip";
 import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
@@ -77,6 +78,7 @@ import {
 } from "./foundrySceneGrouping";
 import {
   buildFoundryScenePlan,
+  findFoundryMapLayer,
   resolveFoundryMapFootprint,
   type FoundryLogicalMap,
 } from "./foundryScenePlan";
@@ -117,6 +119,7 @@ type SceneInfo = {
 
 type MediaWallData = {
   wallData: VTTMapData;
+  foundryScene?: FoundryVTTData;
   foundryMapIdentity?: FoundryMapIdentity;
 };
 
@@ -508,6 +511,7 @@ function App() {
   const contextAnchorSceneId = queryParams.get("anchorSceneId")?.trim() || "";
   const contextAnchorLogicalMapId = queryParams.get("anchorLogicalMapId")?.trim() || "";
   const contextAnchorLayerId = queryParams.get("anchorLayerId")?.trim() || "";
+  const contextAnchorLevelId = queryParams.get("anchorLevelId")?.trim() || undefined;
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [selectedWallData, setSelectedWallData] = useState<CompanionWallData | null>(null);
   const [selectedRawFiles, setSelectedRawFiles] = useState<File[]>([]);
@@ -702,34 +706,43 @@ function App() {
   // Foundry exports, so this still matches when the scene JSON comes from a
   // different source (world export vs. module ZIP) than the map did.
   const contextAnchorLayerMatch = useMemo(() => {
-    if (!contextAnchorLayerId) return undefined;
-    for (const option of contextLogicalMapOptions) {
-      const layer = option.map.layers.find((candidate) => candidate.id === contextAnchorLayerId);
-      if (layer) return { logicalMapId: option.id, layer };
-    }
-    return undefined;
-  }, [contextAnchorLayerId, contextLogicalMapOptions]);
+    if (!contextAnchorLayerId || !contextFoundryPlan) return undefined;
+    return findFoundryMapLayer(
+      contextFoundryPlan.maps,
+      contextAnchorLayerId,
+      contextAnchorLevelId,
+      contextAnchorSceneId === contextFoundryPlan.sceneId ? contextAnchorLogicalMapId : undefined,
+    );
+  }, [
+    contextAnchorLayerId,
+    contextAnchorLevelId,
+    contextAnchorLogicalMapId,
+    contextAnchorSceneId,
+    contextFoundryPlan,
+  ]);
   const contextRecommendedLogicalMapId = useMemo(() => {
-    if (contextLogicalMapOptions.length === 0) return "";
+    const options = contextAnchorLevelId
+      ? contextLogicalMapOptions.filter(({ map }) => map.levelIds.includes(contextAnchorLevelId))
+      : contextLogicalMapOptions;
+    if (options.length === 0) return "";
     if (
       contextFoundryPlan &&
       contextAnchorSceneId === contextFoundryPlan.sceneId &&
-      contextLogicalMapOptions.some((option) => option.id === contextAnchorLogicalMapId)
+      options.some((option) => option.id === contextAnchorLogicalMapId)
     ) {
       return contextAnchorLogicalMapId;
     }
-    if (contextAnchorLayerMatch) return contextAnchorLayerMatch.logicalMapId;
-    if (contextLogicalMapOptions.length === 1) {
-      return contextLogicalMapOptions[0].id;
+    if (contextAnchorLayerMatch) return contextAnchorLayerMatch.map.id;
+    if (options.length === 1) {
+      return options[0].id;
     }
-    const highestScore = Math.max(...contextLogicalMapOptions.map((option) => option.matchScore));
+    const highestScore = Math.max(...options.map((option) => option.matchScore));
     if (highestScore <= 0) return "";
-    const bestMatches = contextLogicalMapOptions.filter(
-      (option) => option.matchScore === highestScore,
-    );
+    const bestMatches = options.filter((option) => option.matchScore === highestScore);
     return bestMatches.length === 1 ? bestMatches[0].id : "";
   }, [
     contextAnchorLayerMatch,
+    contextAnchorLevelId,
     contextAnchorLogicalMapId,
     contextAnchorSceneId,
     contextFoundryPlan,
@@ -757,7 +770,7 @@ function App() {
     }
     if (
       contextAnchorLayerMatch &&
-      contextAnchorLayerMatch.logicalMapId === resolvedContextLogicalMap.id
+      contextAnchorLayerMatch.map.id === resolvedContextLogicalMap.id
     ) {
       return contextAnchorLayerMatch.layer;
     }
@@ -782,7 +795,8 @@ function App() {
     resolvedContextLogicalMap,
   ]);
   const contextHasMultiMapScene = isContextMenuMode && contextLogicalMapOptions.length > 1;
-  const contextNeedsLogicalMapChoice = contextHasMultiMapScene && !resolvedContextLogicalMapId;
+  const contextNeedsLogicalMapChoice =
+    isContextMenuMode && contextLogicalMapOptions.length > 0 && !resolvedContextLogicalMapId;
   const sceneGroupingItems = useMemo<FoundrySceneGroupingItem[]>(
     () =>
       availableScenes.map((scene, index) => ({
@@ -1767,8 +1781,9 @@ function App() {
   const chooseFoundryFloor = async (
     views: FoundrySceneLevelView[],
     title: string,
+    confirmPlacement = false,
   ): Promise<FoundrySceneLevelView | null> => {
-    if (views.length <= 1) return views[0] ?? null;
+    if (views.length === 0 || (views.length === 1 && !confirmPlacement)) return views[0] ?? null;
     return new Promise((resolve) => setFloorChoice({ title, views, resolve }));
   };
 
@@ -1786,26 +1801,32 @@ function App() {
     const stem = imageName && getFoundryImageStem(imageName);
     const source =
       sources.find((entry) => stem && getFoundryImageStem(entry.path) === stem) ?? sources[0];
-    const { x, y, width, height, rotation } = resolveFoundryMapFootprint(scene, source?.placement);
+    const { x, y, width, height, rotation, mirrorX, mirrorY } = resolveFoundryMapFootprint(
+      scene,
+      source?.placement,
+    );
+    const hasFloorFrame = !!level && !!fullScene && width > 0 && height > 0;
     const wallData = convertFoundryToVTTData(scene, {
       origin: { x, y },
       mapSizePixels: { x: width, y: height },
-      sourceRotation: rotation,
+      // Placed floor images use scene coordinates, including when a second tile carries the walls.
+      sourceRotation: hasFloorFrame ? undefined : rotation,
     });
     if (!level || !fullScene || width <= 0 || height <= 0) return { wallData };
 
     const plan = buildFoundryScenePlan(fullScene);
     const layerId = source?.id ?? `level:${level._id}`;
-    const logicalMap = plan.maps.find((map) => map.layers.some((layer) => layer.id === layerId));
+    const logicalMap = findFoundryMapLayer(plan.maps, layerId, level._id)?.map;
     return {
       wallData,
+      foundryScene: scene,
       foundryMapIdentity: {
         version: 1,
         sceneId: plan.sceneId,
         logicalMapId: logicalMap?.id ?? `level:${level._id}`,
         layerId,
         levelId: level._id,
-        floor: { levelId: level._id, x, y, width, height, rotation },
+        floor: { levelId: level._id, x, y, width, height, rotation, mirrorX, mirrorY },
       },
     };
   };
@@ -2482,9 +2503,7 @@ function App() {
             const mediaBlob = floorMap?.blob ?? (await loadMedia(mapPath));
             const mapName =
               mapSources.length > 1 ? `${sceneName || "Map"} (${index + 1})` : sceneName || "Map";
-            const logicalMap = foundryPlan.maps.find((candidate) =>
-              candidate.layers.some((layer) => layer.id === mapSource.id),
-            );
+            const logicalMap = findFoundryMapLayer(foundryPlan.maps, mapSource.id, level?._id)?.map;
             const foundryMapIdentity: FoundryMapIdentity | undefined = logicalMap
               ? {
                   version: 1,
@@ -2516,6 +2535,7 @@ function App() {
                     })
                   : wallData
                 : undefined,
+              foundryScene: carriesFeatures ? levelScene : undefined,
               sourceKey:
                 buildFoundryMapSourceKey(scene, mapPath, index) +
                 (level ? `::${level._id}` : "") +
@@ -2569,29 +2589,48 @@ function App() {
     return sources;
   };
 
-  const getMediaMapSourceData = ({ wallData, foundryMapIdentity }: MediaWallData) => {
+  const getMediaMapSourceData = ({ wallData, foundryScene, foundryMapIdentity }: MediaWallData) => {
     const floor = foundryMapIdentity?.floor;
     return {
       wallData,
+      foundryScene,
       foundryMapIdentity,
       groupKey:
         foundryMapIdentity && floor
           ? `${foundryMapIdentity.sceneId}::level:${floor.levelId}`
           : undefined,
-      mapPlacement: floor ? { targetWidth: floor.width, targetHeight: floor.height } : undefined,
+      mapPlacement: floor
+        ? {
+            x: floor.x,
+            y: floor.y,
+            targetWidth: floor.width,
+            targetHeight: floor.height,
+            rotation: floor.rotation,
+            scaleX: floor.mirrorX ? -1 : 1,
+            scaleY: floor.mirrorY ? -1 : 1,
+          }
+        : undefined,
     };
   };
 
-  const buildMapImportSources = async (): Promise<MapImportSource[]> => {
+  const buildMapImportSources = async (
+    archiveScenes = selectedScenes,
+  ): Promise<MapImportSource[]> => {
     const sources: MapImportSource[] = [];
 
     if (selectedPairedImports.length > 0) {
+      const floorsWithFeatures = new Set<string>();
       for (const pairedImport of selectedPairedImports) {
+        const { groupKey, wallData, ...mapData } = getMediaMapSourceData(pairedImport);
+        const carriesFeatures = !groupKey || !floorsWithFeatures.has(groupKey);
+        if (groupKey) floorsWithFeatures.add(groupKey);
         sources.push({
           name: pairedImport.name,
           mediaBlob: pairedImport.mediaFile,
           dpi: pairedImport.wallData.resolution.pixels_per_grid,
-          ...getMediaMapSourceData(pairedImport),
+          ...mapData,
+          groupKey,
+          wallData: carriesFeatures ? wallData : undefined,
         });
       }
 
@@ -2599,8 +2638,7 @@ function App() {
     }
 
     if (availableScenes.length > 0) {
-      const archiveSources = await buildArchiveSceneMapImportSources(selectedScenes);
-      return archiveSources;
+      return buildArchiveSceneMapImportSources(archiveScenes);
     }
 
     const mediaFiles =
@@ -3216,16 +3254,47 @@ function App() {
           }
         }
       } else if (!isContextMenuMode && hasMapWorkflowSources) {
-        const sources = await buildMapImportSources();
+        const featureOptions = {
+          includeWalls: includeWallsWithMaps,
+          includeDrawings: includeImportedDrawings,
+          lightOptions: buildLightImportOptions(),
+        };
+        const otherScenes: SceneInfo[] = [];
+        const unmatchedFloors: string[] = [];
+        let floorItemCount = 0;
+        for (const scene of selectedScenes) {
+          if (!isFoundryVTTData(scene.data) || getFoundryLevelViews(scene.data).length === 0) {
+            otherScenes.push(scene);
+            continue;
+          }
+          // Use the placed floor's identity and transform, including the frame of baked artwork.
+          const result = await addFoundryFloorFeaturesToExistingMaps(scene.data, featureOptions);
+          floorItemCount +=
+            result.wallCount + result.doorCount + result.lightCount + result.drawingItemCount;
+          unmatchedFloors.push(...result.unmatchedFloors.map((name) => `${scene.name} · ${name}`));
+        }
+        if (floorItemCount > 0) {
+          await OBR.notification.show(
+            `Imported ${pluralize(floorItemCount, "scene item")}, aligned to the matched Foundry floors.`,
+            "SUCCESS",
+          );
+        }
+        await showUnmatchedFloors(unmatchedFloors);
+        if (selectedScenes.length > 0 && otherScenes.length === 0) {
+          if (floorItemCount === 0 && unmatchedFloors.length === 0) {
+            await OBR.notification.show("No enabled scene features were found.", "INFO");
+          }
+          return;
+        }
+
+        const sources = await buildMapImportSources(otherScenes);
         const result = await addWallsToCurrentSceneWithLayout(sources, {
+          ...featureOptions,
           layout: layoutMode,
           spacing: getLayoutSpacing(),
           snapToGrid,
           scale: getLayoutScale(),
           placement: "ORIGIN",
-          includeWalls: includeWallsWithMaps,
-          includeDrawings: includeImportedDrawings,
-          lightOptions: buildLightImportOptions(),
         });
 
         await showMapWorkflowMismatchWarning(
@@ -3237,13 +3306,14 @@ function App() {
           },
           "no-feature-data",
         );
+        await showUnmatchedFloors(result.unmatchedFoundryFloors);
 
-        if (result.wallsAppliedToMapCount === 0) {
+        if (result.wallsAppliedToMapCount === 0 && !result.unmatchedFoundryFloors?.length) {
           await OBR.notification.show(
             "No walls, doors, drawings, or lights were found for the selected maps.",
             "INFO",
           );
-        } else {
+        } else if (result.wallsAppliedToMapCount > 0) {
           await OBR.notification.show(
             `Imported walls/doors/drawings/lights for ${result.wallsAppliedToMapCount} map(s).`,
             "SUCCESS",
@@ -3261,7 +3331,8 @@ function App() {
         if (result.matchedFloorCount === 0) {
           const view = await chooseFoundryFloor(
             getFoundryLevelViews(globalFoundrySceneData),
-            "Choose a Foundry floor to import at the scene origin",
+            "No unique matching map. Import at the scene origin?",
+            true,
           );
           if (view) {
             await addItemsFromData(buildFoundryMediaWallData(view).wallData, false, {
@@ -4582,6 +4653,7 @@ function App() {
                 )}
                 <Button
                   variant={selectionReview.review.missing.length > 0 ? "outlined" : "contained"}
+                  disabled={!canContinueMapSelection(selectionReview.review, includeExtraPicks)}
                   onClick={() =>
                     answerSelectionReview({
                       action: "continue",

@@ -43,6 +43,18 @@ test("maps of one scene keep their relative Foundry offsets", () => {
   assert.ok(positions[2].x >= 3000 + GRID, "second scene starts after the first");
 });
 
+test("row layout packs the rotated bounds and preserves the original feature origin", () => {
+  const entries = [
+    { groupKey: "lower", width: 100, height: 600, rotation: 90, placement: { x: 0, y: 0 } },
+    { groupKey: "upper", width: 100, height: 600, placement: { x: 0, y: 0 } },
+  ];
+  const [lower, upper] = layoutMapGroups(entries, "ROW", 100, 100, false);
+
+  // The unrotated origin is 250 px in from the left edge of the rotated floor.
+  assert.deepEqual(lower, { x: 250, y: -250 });
+  assert.deepEqual(upper, { x: 700, y: 0 });
+});
+
 test("the first map of a scene stays on the grid when a tile sticks out", () => {
   const entries = [
     { groupKey: "scene-a", width: 3000, height: 3000, placement: { x: 600, y: 600 } },

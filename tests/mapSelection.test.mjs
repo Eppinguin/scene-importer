@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   buildMapSelectionReview,
+  canContinueMapSelection,
+  getRetainedMapIndexes,
   matchSingleUploadedAsset,
   reassignFeatureCarriers,
   selectionNeedsReview,
@@ -36,6 +38,34 @@ test("lists missing maps and the scenes they would drop", () => {
   assert.deepEqual(review.scenesLeftOut, ["Sewer"]);
   assert.deepEqual(review.extra, [{ name: "old-cave" }]);
   assert.equal(selectionNeedsReview(review), true);
+});
+
+test("continuing requires a matched map or an explicitly included extra", () => {
+  const extrasOnly = buildMapSelectionReview(prepared, new Set(), ["old-cave"]);
+  assert.equal(canContinueMapSelection(extrasOnly, false), false);
+  assert.equal(canContinueMapSelection(extrasOnly, true), true);
+
+  const matched = buildMapSelectionReview(prepared, new Set([1]), ["old-cave"]);
+  assert.equal(canContinueMapSelection(matched, false), true);
+});
+
+test("a roof cannot retain a floor or carry its features without a ground map", () => {
+  const floors = [
+    entry("a", "Ground", "Upper Floor", true),
+    { ...entry("b", "Roof", "Upper Floor"), isOverlay: true },
+    entry("c", "Alternate Tile", "Upper Floor"),
+    entry("d", "Dungeon", "Dungeon", true),
+  ];
+  const roofOnly = new Set([1]);
+  const roofReview = buildMapSelectionReview(floors, roofOnly, []);
+  assert.equal(roofReview.hasMatchedMaps, false);
+  assert.deepEqual(roofReview.scenesLeftOut, ["Upper Floor", "Dungeon"]);
+  assert.deepEqual([...reassignFeatureCarriers(floors, roofOnly)], []);
+  assert.deepEqual([...getRetainedMapIndexes(floors, new Set([1, 3]))], [3]);
+
+  const roofAndAlternate = new Set([1, 2]);
+  assert.deepEqual([...getRetainedMapIndexes(floors, roofAndAlternate)], [1, 2]);
+  assert.deepEqual([...reassignFeatureCarriers(floors, roofAndAlternate)], [[2, 0]]);
 });
 
 test("an image shared by several maps is reported once", () => {

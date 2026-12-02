@@ -12,9 +12,11 @@ export interface PreparedSelectionEntry {
   groupKey?: string;
   /** This map carries the scene's walls, lights and drawings. */
   carriesFeatures: boolean;
+  isOverlay?: boolean;
 }
 
 export interface MapSelectionReview {
+  hasMatchedMaps: boolean;
   /** Uploaded maps that were not picked, one per uploaded image. */
   missing: { name: string; sceneName?: string }[];
   /** Source scenes none of whose maps were picked; they would be left out entirely. */
@@ -40,18 +42,45 @@ export function matchSingleUploadedAsset<
     : [];
 }
 
+function getPickedGroundGroups(
+  prepared: PreparedSelectionEntry[],
+  matchedIndexes: ReadonlySet<number>,
+): Set<string> {
+  const groups = new Set<string>();
+  for (const index of matchedIndexes) {
+    const entry = prepared[index];
+    if (entry?.groupKey !== undefined && !entry.isOverlay) groups.add(entry.groupKey);
+  }
+  return groups;
+}
+
+export function getRetainedMapIndexes(
+  prepared: PreparedSelectionEntry[],
+  matchedIndexes: ReadonlySet<number>,
+): Set<number> {
+  const groundGroups = getPickedGroundGroups(prepared, matchedIndexes);
+  return new Set(
+    [...matchedIndexes].filter((index) => {
+      const entry = prepared[index];
+      return (
+        entry &&
+        (!entry.isOverlay || (entry.groupKey !== undefined && groundGroups.has(entry.groupKey)))
+      );
+    }),
+  );
+}
+
 export function buildMapSelectionReview(
   prepared: PreparedSelectionEntry[],
   matchedPreparedIndexes: ReadonlySet<number>,
   extraNames: string[],
 ): MapSelectionReview {
   const pickedAssets = new Set<string>();
-  const pickedGroups = new Set<string>();
+  const pickedGroups = getPickedGroundGroups(prepared, matchedPreparedIndexes);
   matchedPreparedIndexes.forEach((index) => {
     const entry = prepared[index];
     if (!entry) return;
     pickedAssets.add(entry.assetSelectionKey);
-    if (entry.groupKey !== undefined) pickedGroups.add(entry.groupKey);
   });
 
   const missing: MapSelectionReview["missing"] = [];
@@ -90,6 +119,7 @@ export function buildMapSelectionReview(
   });
 
   return {
+    hasMatchedMaps: getRetainedMapIndexes(prepared, matchedPreparedIndexes).size > 0,
     missing,
     scenesLeftOut,
     featuresDropped,
@@ -99,6 +129,11 @@ export function buildMapSelectionReview(
 
 export const selectionNeedsReview = (review: MapSelectionReview): boolean =>
   review.missing.length > 0 || review.extra.length > 0;
+
+export const canContinueMapSelection = (
+  review: MapSelectionReview,
+  includeExtra: boolean,
+): boolean => review.hasMatchedMaps || (includeExtra && review.extra.length > 0);
 
 /**
  * When a scene's feature-carrying map (usually its background) was not
@@ -111,13 +146,14 @@ export function reassignFeatureCarriers(
 ): Map<number, number> {
   const reassigned = new Map<number, number>();
   prepared.forEach((carrier, carrierIndex) => {
-    if (!carrier.carriesFeatures || carrier.groupKey === undefined) return;
+    if (!carrier.carriesFeatures || carrier.isOverlay || carrier.groupKey === undefined) return;
     if (matchedPreparedIndexes.has(carrierIndex)) return;
     let fallbackIndex: number | undefined;
     for (const index of [...matchedPreparedIndexes].sort((a, b) => a - b)) {
       const entry = prepared[index];
       if (
         entry?.groupKey === carrier.groupKey &&
+        !entry.isOverlay &&
         !entry.carriesFeatures &&
         !reassigned.has(index)
       ) {

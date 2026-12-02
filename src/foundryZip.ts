@@ -107,6 +107,12 @@ const extractTileSourcePath = (tile: unknown): string | null => {
   return null;
 };
 
+const isVisibleTile = (tile: FoundryVTTTile | string): tile is FoundryVTTTile =>
+  !!tile &&
+  typeof tile === "object" &&
+  tile.hidden !== true &&
+  !(typeof tile.alpha === "number" && tile.alpha <= 0);
+
 export type FoundryMapSourceOptions = {
   /** Foreground and overhead tiles; on by default. */
   includeOverlays?: boolean;
@@ -142,7 +148,7 @@ export const getFoundrySceneMapImagePaths = (
   const overlayPaths: Array<string | null> = includeOverlays ? getForegroundPaths(scene) : [];
   if (Array.isArray(scene.tiles)) {
     for (const tile of scene.tiles) {
-      if (!tile || typeof tile !== "object" || tile.hidden === true) continue;
+      if (!isVisibleTile(tile)) continue;
       if (!classifyFoundryTileOverlay(scene, tile)) tilePaths.push(extractTileSourcePath(tile));
       else if (includeOverlays) overlayPaths.push(extractTileSourcePath(tile));
     }
@@ -286,7 +292,7 @@ export const getFoundrySceneMapSources = (
 
   for (let tileIndex = 0; tileIndex < scene.tiles.length; tileIndex++) {
     const tile = scene.tiles[tileIndex];
-    if (!tile || typeof tile !== "object" || tile.hidden === true) continue;
+    if (!isVisibleTile(tile)) continue;
     const path = normalizePath(extractTileSourcePath(tile));
     if (!path) continue;
     const overlay = classifyFoundryTileOverlay(scene, tile as FoundryVTTTile) ?? undefined;
@@ -421,6 +427,7 @@ const loadLdbBuffers = async (zip: JSZip, ldbPaths: string[]): Promise<ArrayBuff
   );
 
 type PackType = "Scene" | "Adventure" | "Folder";
+type PackDeletions = { scenes: Set<string>; adventures: Set<string> };
 
 const addFoundrySceneCandidate = (
   scenes: FoundryZipScene[],
@@ -494,12 +501,12 @@ const addScenesFromDocs = (
   docs: unknown[],
   fileSource: string,
   sourceType?: PackType,
-  deletedAdventureIds?: Set<string>,
+  deletions?: PackDeletions,
 ) => {
   const addScenesFromAdventureDocument = (candidate: unknown) => {
     if (!candidate || typeof candidate !== "object") return;
     const adventure = candidate as { _id?: string; scenes?: unknown[]; folders?: unknown[] };
-    if (adventure._id && deletedAdventureIds?.has(adventure._id)) return;
+    if (adventure._id && deletions?.adventures.has(adventure._id)) return;
     if (!Array.isArray(adventure.scenes)) return;
 
     for (const adventureScene of adventure.scenes) {
@@ -516,7 +523,10 @@ const addScenesFromDocs = (
     if (isAdventureSource) {
       addScenesFromAdventureDocument(doc);
     } else {
-      addFoundrySceneCandidate(scenes, seenSceneIds, doc, fileSource);
+      const id = (doc as { _id?: unknown } | null)?._id;
+      if (typeof id !== "string" || !deletions?.scenes.has(id)) {
+        addFoundrySceneCandidate(scenes, seenSceneIds, doc, fileSource);
+      }
       addScenesFromAdventureDocument(doc);
     }
   }
@@ -612,8 +622,7 @@ export async function extractScenesFromFoundryZip(
   const folders: FoundryFolderMeta[] = [];
   const seenFolderIds = new Set<string>();
 
-  const deletedSceneIds = new Set<string>();
-  const deletedAdventureIds = new Set<string>();
+  const deletionsByPack = new Map<string, PackDeletions>();
   const handledFiles = new Set<string>();
   const manifestRoot = manifestFile
     ? normalizeZipPath(manifestFile.name).split("/").slice(0, -1).join("/")
@@ -622,6 +631,36 @@ export async function extractScenesFromFoundryZip(
     const normalized = normalizeZipPath(path);
     return !zip.files[path].dir && (!manifestRoot || normalized.startsWith(`${manifestRoot}/`));
   });
+  const packRoot = manifestRoot ? `${manifestRoot.toLowerCase()}/` : "";
+  const declaredPackKeys = new Set<string>();
+  const sourcePackKey = (path: string) =>
+    packRoot +
+    normalizeZipPath(path)
+      .toLowerCase()
+      .slice(packRoot.length)
+      .replace(/^(?:src\/)?packs\/_source\//, "packs/")
+      .replace(/^src\/packs\//, "packs/")
+      .replace(/\.(db|json|ya?ml)$/, "");
+  const getPackDeletions = (key: string) => {
+    const deletions = deletionsByPack.get(key) ?? {
+      scenes: new Set<string>(),
+      adventures: new Set<string>(),
+    };
+    deletionsByPack.set(key, deletions);
+    return deletions;
+  };
+  const findSourcePackDeletions = (path: string) => {
+    // A fallback may be a whole-pack file or a directory of source documents.
+    let pack = sourcePackKey(path);
+    while (pack.length > packRoot.length) {
+      const deletions = deletionsByPack.get(pack);
+      if (deletions || declaredPackKeys.has(pack)) return deletions;
+      const divider = pack.lastIndexOf("/");
+      if (divider < 0) break;
+      pack = pack.slice(0, divider);
+    }
+    return undefined;
+  };
   // A database's tables and logs share a directory. Sequence numbers
   // are only comparable within that database.
   const databases = new Map<string, string[]>();
@@ -636,7 +675,10 @@ export async function extractScenesFromFoundryZip(
   const declaredNeDb = new Map<string, PackType>();
   const declaredSources = new Map<string, PackType>();
   const readDatabase = async (files: string[], type?: PackType) => {
+    if (files.every((file) => handledFiles.has(file))) return;
     files.forEach((file) => handledFiles.add(file));
+    const path = normalizeZipPath(files[0]).toLowerCase();
+    const deletions = getPackDeletions(path.slice(0, Math.max(0, path.lastIndexOf("/"))));
     addScenesFromLdbBuffers(
       scenes,
       seenSceneIds,
@@ -644,27 +686,30 @@ export async function extractScenesFromFoundryZip(
       seenFolderIds,
       await loadLdbBuffers(zip, files),
       fileSource,
-      deletedSceneIds,
-      deletedAdventureIds,
+      deletions.scenes,
+      deletions.adventures,
       type,
     );
   };
   const readDocuments = async (path: string, type?: PackType) => {
+    if (handledFiles.has(path)) return;
     const file = zip.file(path);
     if (!file) return;
     handledFiles.add(path);
     const content = await file.async("string");
-    const lower = path.toLowerCase();
-    const tombstones = lower.endsWith(".db")
-      ? type === "Adventure"
-        ? deletedAdventureIds
-        : type === "Folder"
-          ? undefined
-          : deletedSceneIds
-      : undefined;
+    const lower = normalizeZipPath(path).toLowerCase();
+    const isNeDb = lower.endsWith(".db");
+    const deletions = isNeDb ? getPackDeletions(lower.slice(0, -3)) : findSourcePackDeletions(path);
+    const tombstones = isNeDb && type !== "Folder" ? new Set<string>() : undefined;
     const docs = /\.ya?ml$/i.test(path)
       ? await parseYamlDocs(content)
       : parseJsonDocs(content, tombstones);
+    if (deletions && tombstones) {
+      for (const id of tombstones) {
+        if (type !== "Adventure") deletions.scenes.add(id);
+        if (type !== "Scene") deletions.adventures.add(id);
+      }
+    }
     addFoldersFromDocs(
       folders,
       seenFolderIds,
@@ -679,15 +724,36 @@ export async function extractScenesFromFoundryZip(
         docs,
         fileSource,
         type,
-        deletedAdventureIds,
+        deletions,
       );
     }
   };
+
+  // A world may retain a compendium scene's ID when that scene is imported.
+  // Read the live scene collection first so the edited world record wins.
+  const worldScenesPath = `${packRoot}data/scenes`;
+  const worldScenesDatabase = databases.get(worldScenesPath);
+  if (worldScenesDatabase) await readDatabase(worldScenesDatabase, "Scene");
+  const worldSceneFiles = paths.filter((path) => {
+    const key = normalizeZipPath(path).toLowerCase();
+    const sourceStem = key.replace(/\.(json|ya?ml)$/, "");
+    return (
+      key === `${worldScenesPath}.db` ||
+      (key !== sourceStem &&
+        (sourceStem === worldScenesPath || sourceStem.startsWith(`${worldScenesPath}/`)))
+    );
+  });
+  // Prefer a live NeDB record over a loose copy of the same world scene.
+  for (const path of worldSceneFiles.filter((file) => /\.db$/i.test(file))) {
+    await readDocuments(path, "Scene");
+  }
+  for (const path of worldSceneFiles) await readDocuments(path, "Scene");
 
   for (const pack of Array.isArray(moduleJson?.packs) ? moduleJson.packs : []) {
     if (!pack || typeof pack.path !== "string" || !pack.path) continue;
     const relativePath = normalizeZipPath(pack.path);
     const packPath = manifestRoot ? `${manifestRoot}/${relativePath}` : relativePath;
+    declaredPackKeys.add(sourcePackKey(packPath));
     const path = paths.find((entry) => normalizeZipPath(entry) === packPath);
     const dbFiles =
       databases.get(packPath.toLowerCase()) ??
@@ -712,15 +778,12 @@ export async function extractScenesFromFoundryZip(
   for (const files of databases.values()) {
     if (files.some((file) => !handledFiles.has(file))) await readDatabase(files.sort());
   }
-  deletedSceneIds.forEach((id) => seenSceneIds.add(id));
   for (const [path, type] of declaredNeDb) await readDocuments(path, type);
   for (const path of paths) {
     if (!handledFiles.has(path) && /\.db$/i.test(path)) await readDocuments(path);
   }
 
-  // Prefer the packed copy and prevent source files from restoring deleted
-  // documents. Source-only packs still contribute scenes to a mixed archive.
-  deletedSceneIds.forEach((id) => seenSceneIds.add(id));
+  // Packed live records win globally. Tombstones only affect the matching pack.
   for (const [path, type] of declaredSources) await readDocuments(path, type);
   for (const path of paths) {
     if (handledFiles.has(path) || !/\.(json|ya?ml)$/i.test(path)) continue;

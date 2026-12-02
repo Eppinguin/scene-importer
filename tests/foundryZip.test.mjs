@@ -80,6 +80,29 @@ test("hidden ground and overhead tiles are excluded from artwork and map matchin
   assert.deepEqual(buildFoundryScenePlan(hiddenOnly).maps, []);
 });
 
+test("fully transparent tiles are omitted from map sources and image previews", () => {
+  const tile = (id, alpha, overhead = false) => ({
+    _id: id,
+    x: 0,
+    y: 0,
+    width: 1000,
+    height: 800,
+    hidden: false,
+    texture: { src: `${id}.webp` },
+    alpha,
+    overhead,
+  });
+  const data = scene("tile-opacity", "Tile Opacity", {
+    tiles: [tile("invisible", 0), tile("invisible-roof", 0, true), tile("ground", 0.5)],
+  });
+
+  assert.deepEqual(getFoundrySceneMapImagePaths(data), ["ground.webp"]);
+  assert.deepEqual(
+    getFoundrySceneMapSources(data).map(({ id }) => id),
+    ["ground"],
+  );
+});
+
 const varint = (value) => {
   const bytes = [];
   while (value >= 0x80) {
@@ -180,6 +203,44 @@ test("reads world exports without declared packs", async () => {
     scenes.map((s) => s.name),
     ["Town"],
   );
+});
+
+test("live world scenes take priority over compendium copies with the same id", async () => {
+  const worldScene = scene("reused", "Edited in the world", { walls: [{ c: [10, 20, 30, 40] }] });
+  for (const worldFormat of ["LevelDB", "NeDB"]) {
+    const zip = new JSZip();
+    zip.file(
+      "my-world/world.json",
+      JSON.stringify({ packs: [{ type: "Scene", path: "packs/maps" }] }),
+    );
+    zip.file(
+      "my-world/packs/maps/000001.log",
+      encodeLevelDbLog([
+        {
+          sequence: 10,
+          ops: [
+            ["!scenes!reused", scene("reused", "Compendium copy")],
+            ["!scenes!other", scene("other", "Compendium only")],
+          ],
+        },
+      ]),
+    );
+    if (worldFormat === "LevelDB") {
+      zip.file(
+        "my-world/data/scenes/000001.log",
+        encodeLevelDbLog([{ sequence: 1, ops: [["!scenes!reused", worldScene]] }]),
+      );
+    } else {
+      zip.file("my-world/data/scenes.db", JSON.stringify(worldScene));
+    }
+    const { scenes } = await extractScenesFromFoundryZip(zip, "world.zip");
+    assert.deepEqual(
+      scenes.map(({ name }) => name),
+      ["Edited in the world", "Compendium only"],
+      worldFormat,
+    );
+    assert.deepEqual(scenes[0].data.walls, worldScene.walls);
+  }
 });
 
 test("v9 manifests with `entity` packs and NeDB updates and deletions", async () => {
@@ -366,14 +427,14 @@ test("mixed archives import YAML alongside packed scenes without reviving delete
     ].join("\n"),
   );
   zip.file(
-    "module/source/latest.json",
-    JSON.stringify([
-      scene("a", "Stale"),
-      scene("deleted", "Deleted"),
-      scene("deleted-legacy", "Deleted Legacy"),
-      scene("c", "Source only"),
-    ]),
+    "module/packs/_source/maps/latest.json",
+    JSON.stringify([scene("a", "Stale"), scene("deleted", "Deleted")]),
   );
+  zip.file(
+    "module/src/packs/legacy/deleted.json",
+    JSON.stringify(scene("deleted-legacy", "Deleted Legacy")),
+  );
+  zip.file("module/packs/_source/other/live.json", JSON.stringify(scene("c", "Source only")));
   const { scenes } = await extractScenesFromFoundryZip(zip, "mixed.zip");
   assert.deepEqual(
     scenes.map(({ name }) => name),
@@ -388,7 +449,7 @@ test("a packed Adventure tombstone suppresses its stale source document", async 
     encodeLevelDbLog([{ sequence: 1, ops: [["!adventures!old", null]] }]),
   );
   zip.file(
-    "source/old.json",
+    "src/packs/adventure/old.json",
     JSON.stringify({
       _id: "old",
       scenes: [scene("a", "Deleted Adventure Scene")],
@@ -396,4 +457,45 @@ test("a packed Adventure tombstone suppresses its stale source document", async 
   );
   const { scenes } = await extractScenesFromFoundryZip(zip, "mixed.zip");
   assert.deepEqual(scenes, []);
+});
+
+test("an undeclared NeDB pack suppresses deleted Adventures in its own source files", async () => {
+  const zip = new JSZip();
+  zip.file("packs/adventures.db", JSON.stringify({ _id: "gone", $$deleted: true }));
+  const adventure = (name) => ({ _id: "gone", scenes: [scene("inside", name)] });
+  zip.file("packs/_source/adventures/gone.json", JSON.stringify(adventure("Deleted Adventure")));
+  zip.file("packs/_source/other/live.json", JSON.stringify(adventure("Live Adventure")));
+
+  const { scenes } = await extractScenesFromFoundryZip(zip, "mixed.zip");
+  assert.deepEqual(
+    scenes.map(({ name }) => name),
+    ["Live Adventure"],
+  );
+});
+
+test("pack tombstones leave reused scene and Adventure ids live in a different pack", async () => {
+  const zip = new JSZip();
+  zip.file(
+    "packs/old/000001.log",
+    encodeLevelDbLog([
+      {
+        sequence: 1,
+        ops: [
+          ["!scenes!same-scene", null],
+          ["!adventures!same-adventure", null],
+        ],
+      },
+    ]),
+  );
+  const adventure = (name) => ({ _id: "same-adventure", scenes: [scene("inside", name)] });
+  zip.file("packs/_source/old/01-scene.json", JSON.stringify(scene("same-scene", "Stale Scene")));
+  zip.file("packs/_source/old/02-adventure.json", JSON.stringify(adventure("Stale Adventure")));
+  zip.file("src/packs/current/01-scene.json", JSON.stringify(scene("same-scene", "Current Scene")));
+  zip.file("src/packs/current/02-adventure.json", JSON.stringify(adventure("Current Adventure")));
+
+  const { scenes } = await extractScenesFromFoundryZip(zip, "mixed.zip");
+  assert.deepEqual(
+    scenes.map(({ name }) => name),
+    ["Current Scene", "Current Adventure"],
+  );
 });

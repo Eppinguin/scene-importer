@@ -34,6 +34,8 @@ export function setupContextMenu() {
         query.set("anchorSceneId", foundryIdentity.sceneId);
         query.set("anchorLogicalMapId", foundryIdentity.logicalMapId);
         query.set("anchorLayerId", foundryIdentity.layerId);
+        const levelId = foundryIdentity.floor?.levelId ?? foundryIdentity.levelId;
+        if (levelId) query.set("anchorLevelId", levelId);
       }
       const width = 600;
       const height = 560;

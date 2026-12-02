@@ -49,6 +49,7 @@ type VTTData = VTTMapData;
 import JSZip from "jszip";
 import {
   computeLayoutPositions,
+  getImagePlacementScale,
   groupIndexesByKey,
   layoutMapGroups,
   snapToNearestGrid,
@@ -57,6 +58,8 @@ import {
 } from "./mapLayout";
 import {
   buildMapSelectionReview,
+  canContinueMapSelection,
+  getRetainedMapIndexes,
   matchSingleUploadedAsset,
   reassignFeatureCarriers,
   selectionNeedsReview,
@@ -518,6 +521,8 @@ export interface MapImportSource {
   mediaBlob: Blob | File;
   dpi?: number;
   wallData?: VTTMapData;
+  /** Scene-space features for walls-only re-import onto an existing Foundry map. */
+  foundryScene?: FoundryVTTData;
   sourceKey?: string;
   sourceSceneName?: string;
   foundryMapIdentity?: FoundryMapIdentity;
@@ -625,6 +630,7 @@ export interface MapWorkflowResult {
   importedMapCount: number;
   wallsAppliedToMapCount: number;
   unmatchedSelectionNames: string[];
+  unmatchedFoundryFloors?: string[];
 }
 
 interface PreparedMapImportSource {
@@ -2232,8 +2238,8 @@ function normalizeNameForMatching(name: string): string {
   return name
     .replace(/\.[^/.]+$/, "")
     .toLowerCase()
+    .replace(/[^a-z0-9\s_-]/g, "")
     .replace(/\s+/g, " ")
-    .replace(/[^a-z0-9 _-]/g, "")
     .trim();
 }
 
@@ -2271,16 +2277,11 @@ function compensateForCenterAnchoredRotation(
   localCenter: Vector2,
   rotation: number,
 ): Vector2 {
-  const normalizedRotation = normalizeDegrees(rotation);
-  if (normalizedRotation === 0) {
-    return basePosition;
-  }
-
-  const rotatedCenter = rotatePointAroundOrigin(localCenter, { x: 0, y: 0 }, normalizedRotation);
+  const rotatedCenter = rotatePointAroundOrigin(localCenter, { x: 0, y: 0 }, rotation);
 
   return {
-    x: basePosition.x + localCenter.x - rotatedCenter.x,
-    y: basePosition.y + localCenter.y - rotatedCenter.y,
+    x: basePosition.x + Math.abs(localCenter.x) - rotatedCenter.x,
+    y: basePosition.y + Math.abs(localCenter.y) - rotatedCenter.y,
   };
 }
 
@@ -2695,6 +2696,7 @@ async function prepareMapSources(
     sceneName: entry.sourceSceneName,
     groupKey: getSourceGroupKey(entry),
     carriesFeatures: !!entry.wallData,
+    isOverlay: !!entry.overlay,
   }));
   const getMatchedPreparedIndexes = (entries: ReturnType<typeof matchSelection>) =>
     new Set(
@@ -2721,7 +2723,7 @@ async function prepareMapSources(
       restorePendingMapSelection(prefix, prepared);
       throw new MapSelectionPendingError(prefix);
     }
-    if (decision.action === "continue") {
+    if (decision.action === "continue" && canContinueMapSelection(review, decision.includeExtra)) {
       includeExtra = decision.includeExtra;
       break;
     }
@@ -2750,14 +2752,24 @@ async function prepareMapSources(
     entry.sourceMeta
       ? (preparedIndexBySelectionKey.get(entry.sourceMeta.selectionKey) ?? prepared.length)
       : prepared.length;
+  const retainedIndexes = getRetainedMapIndexes(
+    reviewEntries,
+    getMatchedPreparedIndexes(selectedWithMetadata),
+  );
   selectedWithMetadata = selectedWithMetadata
-    .filter((entry) => includeExtra || entry.metadataMatched)
+    .filter((entry) =>
+      entry.metadataMatched ? retainedIndexes.has(preparedOrder(entry)) : includeExtra,
+    )
     .map((entry, pickIndex) => ({ entry, pickIndex }))
     .sort(
       (left, right) =>
         preparedOrder(left.entry) - preparedOrder(right.entry) || left.pickIndex - right.pickIndex,
     )
     .map(({ entry }) => entry);
+  if (selectedWithMetadata.length === 0) {
+    restorePendingMapSelection(prefix, prepared);
+    throw new MapSelectionPendingError(prefix);
+  }
 
   // A scene whose wall-carrying map was left out hands its walls to another
   // of its picked maps instead of losing them.
@@ -2837,33 +2849,13 @@ async function prepareMapSources(
         };
       }
 
-      const targetWidth =
-        typeof mapPlacement.targetWidth === "number" && Number.isFinite(mapPlacement.targetWidth)
-          ? mapPlacement.targetWidth * targetDpiRatio
-          : undefined;
-      const targetHeight =
-        typeof mapPlacement.targetHeight === "number" && Number.isFinite(mapPlacement.targetHeight)
-          ? mapPlacement.targetHeight * targetDpiRatio
-          : undefined;
-      const widthScale = targetWidth && baseWidth > 0 ? targetWidth / baseWidth : undefined;
-      const heightScale = targetHeight && baseHeight > 0 ? targetHeight / baseHeight : undefined;
-      const explicitScaleX =
-        typeof mapPlacement.scaleX === "number" && Number.isFinite(mapPlacement.scaleX)
-          ? mapPlacement.scaleX
-          : undefined;
-      const explicitScaleY =
-        typeof mapPlacement.scaleY === "number" && Number.isFinite(mapPlacement.scaleY)
-          ? mapPlacement.scaleY
-          : undefined;
+      const targetWidth = clampPositiveNumber(mapPlacement.targetWidth, 0) * targetDpiRatio;
+      const targetHeight = clampPositiveNumber(mapPlacement.targetHeight, 0) * targetDpiRatio;
+      const widthScale = targetWidth && baseWidth > 0 ? targetWidth / baseWidth : 1;
+      const heightScale = targetHeight && baseHeight > 0 ? targetHeight / baseHeight : 1;
       resolvedScale = {
-        x:
-          widthScale === undefined
-            ? (explicitScaleX ?? 1)
-            : widthScale * (explicitScaleX !== undefined && explicitScaleX < 0 ? -1 : 1),
-        y:
-          heightScale === undefined
-            ? (explicitScaleY ?? 1)
-            : heightScale * (explicitScaleY !== undefined && explicitScaleY < 0 ? -1 : 1),
+        x: widthScale * getImagePlacementScale(mapPlacement.scaleX, targetWidth),
+        y: heightScale * getImagePlacementScale(mapPlacement.scaleY, targetHeight),
       };
 
       if (typeof mapPlacement.rotation === "number" && Number.isFinite(mapPlacement.rotation)) {
@@ -2912,6 +2904,7 @@ async function prepareMapSources(
       groupKey: entry.groupKey,
       width: entry.displayWidth,
       height: entry.displayHeight,
+      rotation: entry.resolvedRotation,
       placement: entry.placement,
     })),
     layout,
@@ -2937,13 +2930,11 @@ async function prepareMapSources(
       y: position.y + featureOffset.y,
     };
 
-    if (
-      Number.isFinite(resolvedRotation) &&
-      normalizeDegrees(resolvedRotation) !== 0 &&
-      displayWidth > 0 &&
-      displayHeight > 0
-    ) {
-      const localCenter = { x: displayWidth / 2, y: displayHeight / 2 };
+    if (displayWidth > 0 && displayHeight > 0) {
+      const localCenter = {
+        x: (displayWidth / 2) * Math.sign(resolvedScale.x),
+        y: (displayHeight / 2) * Math.sign(resolvedScale.y),
+      };
       position = compensateForCenterAnchoredRotation(position, localCenter, resolvedRotation);
     }
 
@@ -3166,21 +3157,19 @@ export async function addWallsToCurrentSceneWithLayout(
 
   const displayWidths: number[] = [];
   const displayHeights: number[] = [];
+  const mediaDimensions = new Map<MapImportSource, { width: number; height: number }>();
 
   for (const source of sources) {
     const wallResolution = source.wallData?.resolution;
     const sourceDpi = clampPositiveNumber(wallResolution?.pixels_per_grid ?? source.dpi, 100);
 
     try {
-      if (source.mediaBlob.type.startsWith("video/")) {
-        const metadata = await getVideoMetadata(source.mediaBlob);
-        displayWidths.push(((metadata.width * targetDpi) / sourceDpi) * scale);
-        displayHeights.push(((metadata.height * targetDpi) / sourceDpi) * scale);
-      } else {
-        const dimensions = await getImageDimensions(source.mediaBlob);
-        displayWidths.push(((dimensions.width * targetDpi) / sourceDpi) * scale);
-        displayHeights.push(((dimensions.height * targetDpi) / sourceDpi) * scale);
-      }
+      const dimensions = source.mediaBlob.type.startsWith("video/")
+        ? await getVideoMetadata(source.mediaBlob)
+        : await getImageDimensions(source.mediaBlob);
+      mediaDimensions.set(source, dimensions);
+      displayWidths.push(((dimensions.width * targetDpi) / sourceDpi) * scale);
+      displayHeights.push(((dimensions.height * targetDpi) / sourceDpi) * scale);
     } catch {
       if (
         wallResolution &&
@@ -3221,39 +3210,40 @@ export async function addWallsToCurrentSceneWithLayout(
   let placementOffset: Vector2 = { x: 0, y: 0 };
   const existingMaps = await OBR.scene.items.getItems((item) => item.layer === "MAP");
   type ExistingMapTransform = {
-    id: string;
-    name: string;
+    item: FoundryAnchorMapItem;
+    foundryKey?: string;
     position: Vector2;
     scale: Vector2;
     rotation: number;
   };
   const existingMapTransformByStrictName = new Map<string, ExistingMapTransform[]>();
   const existingMapTransformsByLooseName = new Map<string, ExistingMapTransform[]>();
-  const strictNameToMapIds = new Map<string, Set<string>>();
-  const looseNameToMapIds = new Map<string, Set<string>>();
+  const existingMapTransformsByFoundryKey = new Map<string, ExistingMapTransform[]>();
+  const getFoundryKey = (identity?: FoundryMapIdentity | null) =>
+    identity &&
+    JSON.stringify([
+      identity.sceneId,
+      identity.layerId,
+      identity.floor?.levelId ?? identity.levelId,
+    ]);
   const appendUniqueTransform = (
-    transformsByName: Map<string, ExistingMapTransform[]>,
-    seenIdsByName: Map<string, Set<string>>,
-    normalizedName: string,
+    transforms: Map<string, ExistingMapTransform[]>,
+    key: string,
     transform: ExistingMapTransform,
-  ): void => {
-    const seenIds = seenIdsByName.get(normalizedName) ?? new Set<string>();
-    if (seenIds.has(transform.id)) {
-      return;
-    }
-    seenIds.add(transform.id);
-    seenIdsByName.set(normalizedName, seenIds);
-    const transforms = transformsByName.get(normalizedName) ?? [];
-    transforms.push(transform);
-    transformsByName.set(normalizedName, transforms);
+  ) => {
+    const matches = transforms.get(key) ?? [];
+    if (matches.some(({ item }) => item.id === transform.item.id)) return;
+    matches.push(transform);
+    transforms.set(key, matches);
   };
   for (const mapItem of existingMaps) {
-    const mapId = typeof mapItem.id === "string" ? mapItem.id : "";
-    if (!mapId) continue;
+    if (!mapItem.id) continue;
     const mapName = typeof mapItem.name === "string" ? mapItem.name : "";
     const strictNormalizedMapName = normalizeNameForMatching(mapName);
-    if (!strictNormalizedMapName) continue;
     const looseNormalizedMapName = normalizeNameForLooseMatching(mapName);
+    const foundryKey = getFoundryKey(
+      readFoundryMapIdentity(mapItem.metadata?.[FOUNDRY_MAP_IDENTITY_KEY]),
+    );
     const mapPosition = (mapItem as { position?: unknown }).position as Vector2 | undefined;
     const mapScale = (mapItem as { scale?: unknown }).scale as Vector2 | undefined;
     if (!mapPosition || typeof mapPosition.x !== "number" || typeof mapPosition.y !== "number") {
@@ -3266,58 +3256,41 @@ export async function addWallsToCurrentSceneWithLayout(
     const mapRotation = (mapItem as { rotation?: unknown }).rotation;
     const resolvedRotation =
       typeof mapRotation === "number" && Number.isFinite(mapRotation) ? mapRotation : 0;
-    const transform = {
-      id: mapId,
-      name: mapName,
+    const transform: ExistingMapTransform = {
+      item: mapItem,
+      foundryKey: foundryKey ?? undefined,
       position: { x: mapPosition.x, y: mapPosition.y },
       scale: resolvedScale,
       rotation: resolvedRotation,
     };
-    appendUniqueTransform(
-      existingMapTransformByStrictName,
-      strictNameToMapIds,
-      strictNormalizedMapName,
-      transform,
-    );
+    if (foundryKey) appendUniqueTransform(existingMapTransformsByFoundryKey, foundryKey, transform);
+    if (strictNormalizedMapName) {
+      appendUniqueTransform(existingMapTransformByStrictName, strictNormalizedMapName, transform);
+    }
     if (looseNormalizedMapName) {
-      appendUniqueTransform(
-        existingMapTransformsByLooseName,
-        looseNameToMapIds,
-        looseNormalizedMapName,
-        transform,
-      );
+      appendUniqueTransform(existingMapTransformsByLooseName, looseNormalizedMapName, transform);
     }
   }
 
   const resolveExistingMapTransform = (
-    sourceName: string,
-  ): {
-    transform?: ExistingMapTransform;
-    matchType: "strict" | "loose" | "none" | "ambiguous-strict" | "ambiguous-loose";
-  } => {
-    const strictKey = normalizeNameForMatching(sourceName);
-    if (!strictKey) {
-      return { matchType: "none" };
+    source: MapImportSource,
+  ): ExistingMapTransform | undefined => {
+    const foundryKey = getFoundryKey(source.foundryMapIdentity);
+    const foundryMatches = foundryKey
+      ? existingMapTransformsByFoundryKey.get(foundryKey)
+      : undefined;
+    if (source.foundryMapIdentity?.floor) {
+      const match = foundryMatches?.length === 1 ? foundryMatches[0] : undefined;
+      return match && hasUsableFoundryAnchor(match.item) ? match : undefined;
     }
-    const strictMatches = existingMapTransformByStrictName.get(strictKey) ?? [];
-    if (strictMatches.length === 1) {
-      return { transform: strictMatches[0], matchType: "strict" };
-    }
-    if (strictMatches.length > 1) {
-      return { matchType: "ambiguous-strict" };
-    }
-    const looseKey = normalizeNameForLooseMatching(sourceName);
-    if (!looseKey) {
-      return { matchType: "none" };
-    }
-    const looseMatches = existingMapTransformsByLooseName.get(looseKey) ?? [];
-    if (looseMatches.length === 1) {
-      return { transform: looseMatches[0], matchType: "loose" };
-    }
-    if (looseMatches.length > 1) {
-      return { matchType: "ambiguous-loose" };
-    }
-    return { matchType: "none" };
+    if (foundryMatches) return foundryMatches.length === 1 ? foundryMatches[0] : undefined;
+    const compatible = (transform: ExistingMapTransform) => !foundryKey || !transform.foundryKey;
+    const strictKey = normalizeNameForMatching(source.name);
+    const strictMatches = existingMapTransformByStrictName.get(strictKey)?.filter(compatible) ?? [];
+    if (strictMatches.length) return strictMatches.length === 1 ? strictMatches[0] : undefined;
+    const looseKey = normalizeNameForLooseMatching(source.name);
+    const looseMatches = existingMapTransformsByLooseName.get(looseKey)?.filter(compatible) ?? [];
+    return looseMatches.length === 1 ? looseMatches[0] : undefined;
   };
   if (existingMaps.length > 0) {
     const bounds = await OBR.scene.items.getItemBounds(existingMaps.map((item) => item.id));
@@ -3342,23 +3315,26 @@ export async function addWallsToCurrentSceneWithLayout(
   }
 
   const unmatchedSelectionNames: string[] = [];
+  const unmatchedFoundryFloors: string[] = [];
   const importedItems: Item[] = [];
   let addedFogFeatures = false;
   let wallsAppliedToMapCount = 0;
-  const matchedSourceTransforms = sources.map((source) => {
-    const match = resolveExistingMapTransform(source.name);
-    return {
-      source,
-      transform: match.transform,
-      matchType: match.matchType,
-    };
-  });
+  const matchedSourceTransforms = sources.map((source) => ({
+    source,
+    transform: resolveExistingMapTransform(source),
+  }));
+  const groupsWithFeatures = new Set(
+    sources
+      .filter(({ wallData }) => wallData)
+      .map(({ groupKey }) => groupKey)
+      .filter(Boolean),
+  );
 
   for (let i = 0; i < sources.length; i++) {
     const source = sources[i];
     const wallData = source.wallData;
     if (!wallData) {
-      unmatchedSelectionNames.push(source.name);
+      if (!groupsWithFeatures.has(source.groupKey)) unmatchedSelectionNames.push(source.name);
       continue;
     }
 
@@ -3368,6 +3344,86 @@ export async function addWallsToCurrentSceneWithLayout(
     );
     const sourceMatch = matchedSourceTransforms[i];
     const directExistingMapTransform = sourceMatch.transform;
+    const sourcePlacement = source.mapPlacement;
+    const sourceGroup =
+      source.groupKey ??
+      source.foundryMapIdentity?.sceneId ??
+      source.sourceSceneName?.trim().toLowerCase();
+    const anchorCandidate = directExistingMapTransform
+      ? sourceMatch
+      : matchedSourceTransforms.find(({ source: candidate, transform }) => {
+          const candidateGroup =
+            candidate.groupKey ??
+            candidate.foundryMapIdentity?.sceneId ??
+            candidate.sourceSceneName?.trim().toLowerCase();
+          return (
+            transform &&
+            candidateGroup === sourceGroup &&
+            Number.isFinite(sourcePlacement?.x) &&
+            Number.isFinite(sourcePlacement?.y) &&
+            Number.isFinite(candidate.mapPlacement?.x) &&
+            Number.isFinite(candidate.mapPlacement?.y)
+          );
+        });
+    const anchorPlacement = anchorCandidate?.source.mapPlacement;
+    const anchor = anchorCandidate?.transform;
+    if (source.foundryMapIdentity?.floor && !anchor) {
+      unmatchedFoundryFloors.push(source.sourceSceneName ?? source.name);
+      continue;
+    }
+    let frame: FoundryAlignmentFrame | undefined =
+      anchorCandidate?.source.foundryMapIdentity?.floor;
+    if (
+      source.foundryScene &&
+      !frame &&
+      anchorCandidate &&
+      typeof anchorPlacement?.x === "number" &&
+      typeof anchorPlacement.y === "number"
+    ) {
+      const { x, y, targetWidth, targetHeight, rotation, scaleX, scaleY } = anchorPlacement;
+      const dimensions = mediaDimensions.get(anchorCandidate.source);
+      const textureX = getImagePlacementScale(scaleX, targetWidth);
+      const textureY = getImagePlacementScale(scaleY, targetHeight);
+      const width = clampPositiveNumber(
+        targetWidth,
+        dimensions?.width ?? source.foundryScene.width,
+      );
+      const height = clampPositiveNumber(
+        targetHeight,
+        dimensions?.height ?? source.foundryScene.height,
+      );
+      frame = {
+        x,
+        y,
+        width: width * Math.abs(textureX),
+        height: height * Math.abs(textureY),
+        rotation,
+        mirrorX: textureX < 0,
+        mirrorY: textureY < 0,
+      };
+    }
+    if (
+      source.foundryScene &&
+      anchor &&
+      frame &&
+      frame.width > 0 &&
+      frame.height > 0 &&
+      hasUsableFoundryAnchor(anchor.item)
+    ) {
+      const built = await buildFoundryFeaturesAtAnchor(
+        source.foundryScene,
+        anchor.item,
+        frame,
+        targetDpi,
+        options,
+      );
+      if (built.items.length > 0) {
+        importedItems.push(...built.items);
+        wallsAppliedToMapCount += 1;
+        addedFogFeatures ||= built.wallCount + built.doorCount + built.lightCount > 0;
+      }
+      continue;
+    }
 
     let position = directExistingMapTransform
       ? {
@@ -3379,69 +3435,46 @@ export async function addWallsToCurrentSceneWithLayout(
           y: positions[i].y + placementOffset.y,
         };
     let sourceScale = directExistingMapTransform
-      ? {
-          x: directExistingMapTransform.scale.x,
-          y: directExistingMapTransform.scale.y,
-        }
+      ? getExistingMapFeatureScale(
+          wallData,
+          directExistingMapTransform.item,
+          targetDpi,
+          directExistingMapTransform.scale,
+        )
       : { x: scale, y: scale };
     let sourceRotation = directExistingMapTransform ? directExistingMapTransform.rotation : 0;
-    if (!directExistingMapTransform) {
-      const sourcePlacementX = source.mapPlacement?.x;
-      const sourcePlacementY = source.mapPlacement?.y;
-      const sourceSceneName = (source.sourceSceneName ?? "").trim().toLowerCase();
-      const anchorCandidate = matchedSourceTransforms.find((candidate) => {
-        const candidatePlacementX = candidate.source.mapPlacement?.x;
-        const candidatePlacementY = candidate.source.mapPlacement?.y;
-        const candidateSceneName = (candidate.source.sourceSceneName ?? "").trim().toLowerCase();
-        const sameSourceScene =
-          sourceSceneName || candidateSceneName ? sourceSceneName === candidateSceneName : true;
-        return (
-          !!candidate.transform &&
-          sameSourceScene &&
-          typeof sourcePlacementX === "number" &&
-          Number.isFinite(sourcePlacementX) &&
-          typeof sourcePlacementY === "number" &&
-          Number.isFinite(sourcePlacementY) &&
-          typeof candidatePlacementX === "number" &&
-          Number.isFinite(candidatePlacementX) &&
-          typeof candidatePlacementY === "number" &&
-          Number.isFinite(candidatePlacementY)
-        );
-      });
+    if (
+      !directExistingMapTransform &&
+      anchor &&
+      typeof sourcePlacement?.x === "number" &&
+      typeof sourcePlacement.y === "number" &&
+      typeof anchorPlacement?.x === "number" &&
+      typeof anchorPlacement.y === "number"
+    ) {
+      const anchorScale = anchor.scale;
+      const anchorDpiRatio = targetDpi / wallDataSourceDpi;
+      const deltaFoundryX = anchorPlacement.x - sourcePlacement.x;
+      const deltaFoundryY = anchorPlacement.y - sourcePlacement.y;
+      const anchorRotation = anchor.rotation;
+      const sourceOffsetInAnchorSpace = {
+        x: deltaFoundryX * anchorDpiRatio * anchorScale.x,
+        y: deltaFoundryY * anchorDpiRatio * anchorScale.y,
+      };
+      const sourceOffsetInSceneSpace = rotatePointAroundOrigin(
+        sourceOffsetInAnchorSpace,
+        { x: 0, y: 0 },
+        anchorRotation,
+      );
 
-      if (
-        anchorCandidate &&
-        anchorCandidate.transform &&
-        typeof sourcePlacementX === "number" &&
-        typeof sourcePlacementY === "number"
-      ) {
-        const anchorPlacementX = anchorCandidate.source.mapPlacement?.x as number;
-        const anchorPlacementY = anchorCandidate.source.mapPlacement?.y as number;
-        const anchorScale = anchorCandidate.transform.scale;
-        const anchorDpiRatio = targetDpi / wallDataSourceDpi;
-        const deltaFoundryX = anchorPlacementX - sourcePlacementX;
-        const deltaFoundryY = anchorPlacementY - sourcePlacementY;
-        const anchorRotation = anchorCandidate.transform.rotation;
-        const sourceOffsetInAnchorSpace = {
-          x: deltaFoundryX * anchorDpiRatio * anchorScale.x,
-          y: deltaFoundryY * anchorDpiRatio * anchorScale.y,
-        };
-        const sourceOffsetInSceneSpace = rotatePointAroundOrigin(
-          sourceOffsetInAnchorSpace,
-          { x: 0, y: 0 },
-          anchorRotation,
-        );
-
-        position = {
-          x: anchorCandidate.transform.position.x - sourceOffsetInSceneSpace.x,
-          y: anchorCandidate.transform.position.y - sourceOffsetInSceneSpace.y,
-        };
-        sourceScale = {
-          x: anchorScale.x,
-          y: anchorScale.y,
-        };
-        sourceRotation = anchorRotation;
-      }
+      position = {
+        x: anchor.position.x - sourceOffsetInSceneSpace.x,
+        y: anchor.position.y - sourceOffsetInSceneSpace.y,
+      };
+      sourceScale = {
+        x: anchorScale.x,
+        y: anchorScale.y,
+      };
+      sourceRotation = anchorRotation;
     }
 
     let addedFeaturesForMap = false;
@@ -3511,6 +3544,7 @@ export async function addWallsToCurrentSceneWithLayout(
     importedMapCount: sources.length,
     wallsAppliedToMapCount,
     unmatchedSelectionNames,
+    unmatchedFoundryFloors,
   };
 }
 
@@ -4163,6 +4197,31 @@ const hasUsableFoundryAnchor = (item: FoundryAnchorMapItem): boolean =>
   [item.image?.width, item.image?.height, item.grid?.dpi]
     .map(Number)
     .every((value) => Number.isFinite(value) && value > 0);
+
+function getExistingMapFeatureScale(
+  data: VTTMapData,
+  item: FoundryAnchorMapItem & { width?: unknown; height?: unknown },
+  targetDpi: number,
+  scale: Vector2,
+): Vector2 {
+  const imageDpi = clampPositiveNumber(Number(item.grid?.dpi), targetDpi);
+  const sourceSize = data.resolution?.map_size;
+  // UVTT feature coordinates and the source frame are measured in grid cells.
+  const scaleAxis = (pixels: unknown, cells: number | undefined, itemScale: number) => {
+    const widthInCells = Number(pixels) / imageDpi;
+    return Number.isFinite(widthInCells) &&
+      widthInCells > 0 &&
+      cells &&
+      Number.isFinite(cells) &&
+      cells > 0
+      ? (widthInCells / cells) * itemScale
+      : itemScale;
+  };
+  return {
+    x: scaleAxis(item.image?.width ?? item.width, sourceSize?.x, scale.x),
+    y: scaleAxis(item.image?.height ?? item.height, sourceSize?.y, scale.y),
+  };
+}
 function rotateFogPathsOntoImage(items: Item[], imagePosition: Vector2, rotation: number): Item[] {
   const normalizedRotation = normalizeDegrees(rotation);
   if (normalizedRotation === 0) return items;
@@ -4271,10 +4330,12 @@ export async function addFoundryLogicalMapToExistingMap(
     options.anchorLayer && logicalMap.layers.some((layer) => layer.id === options.anchorLayer?.id)
       ? options.anchorLayer
       : logicalMap.primaryLayer;
+  const levelId = logicalMap.levelIds.length === 1 ? logicalMap.levelIds[0] : undefined;
   if (options.scope === "full-scene" && getFoundryLevelViews(foundryData).length > 1) {
     const result = await addFoundryFloorFeaturesToExistingMaps(foundryData, options, {
       itemId: anchorId,
       layer: requestedAnchorLayer,
+      levelId,
     });
     return { logicalMapId: logicalMap.id, logicalMapLabel: logicalMap.label, ...result };
   }
@@ -4283,17 +4344,23 @@ export async function addFoundryLogicalMapToExistingMap(
   // table too, anchor to it so a moved overlay cannot shift the walls.
   let anchorItem = selectedAnchorItem;
   let anchorLayer = requestedAnchorLayer;
-  if (anchorLayer.id !== logicalMap.primaryLayer.id) {
-    const selectedIdentity = readFoundryMapIdentity(
-      selectedAnchorItem.metadata?.[FOUNDRY_MAP_IDENTITY_KEY],
-    );
+  const selectedIdentity = readFoundryMapIdentity(
+    selectedAnchorItem.metadata?.[FOUNDRY_MAP_IDENTITY_KEY],
+  );
+  if (selectedIdentity && anchorLayer.id !== logicalMap.primaryLayer.id) {
     const primaryLayerItems = await OBR.scene.items.getItems((item) => {
       if (item.layer !== "MAP") return false;
       const identity = readFoundryMapIdentity(item.metadata?.[FOUNDRY_MAP_IDENTITY_KEY]);
+      const placedLevelId = identity?.floor?.levelId ?? identity?.levelId;
       return (
         !!identity &&
         identity.layerId === logicalMap.primaryLayer.id &&
-        (!selectedIdentity || identity.sceneId === selectedIdentity.sceneId)
+        identity.sceneId === selectedIdentity.sceneId &&
+        (!levelId ||
+          placedLevelId === levelId ||
+          (!placedLevelId &&
+            logicalMap.primaryLayer.levelIds.length === 1 &&
+            logicalMap.primaryLayer.levelIds[0] === levelId))
       );
     });
     if (primaryLayerItems.length === 1) {
@@ -4317,7 +4384,7 @@ export async function addFoundryLogicalMapToExistingMap(
   const { items, ...counts } = await buildFoundryFeaturesAtAnchor(
     selectedData,
     anchorItem,
-    anchorLayer,
+    anchorLayer.footprint,
     targetDpi,
     options,
   );
@@ -4333,7 +4400,7 @@ export async function addFoundryLogicalMapToExistingMap(
 export async function addFoundryFloorFeaturesToExistingMaps(
   foundryData: FoundryVTTData,
   options: FoundryLogicalMapImportOptions,
-  preferred?: { itemId: string; layer: FoundryVisualLayer },
+  preferred?: { itemId: string; layer: FoundryVisualLayer; levelId?: string },
 ): Promise<FoundryFeatureCounts & { unmatchedFloors: string[]; matchedFloorCount: number }> {
   if (!(await OBR.scene.isReady())) {
     throw new Error("Scene is not ready. Please wait for the scene to finish loading.");
@@ -4364,7 +4431,13 @@ export async function addFoundryFloorFeaturesToExistingMaps(
       unmatchedFloors.push(level.name?.trim() || level._id);
       continue;
     }
-    const built = await buildFoundryFeaturesAtAnchor(scene, map, anchor.layer, targetDpi, options);
+    const built = await buildFoundryFeaturesAtAnchor(
+      scene,
+      map,
+      anchor.layer?.footprint,
+      targetDpi,
+      options,
+    );
     items.push(...built.items);
     counts.wallCount += built.wallCount;
     counts.doorCount += built.doorCount;
@@ -4375,15 +4448,20 @@ export async function addFoundryFloorFeaturesToExistingMaps(
   return { ...counts, unmatchedFloors, matchedFloorCount: anchors.size };
 }
 
+type FoundryAlignmentFrame = Pick<
+  FoundryVisualLayer["footprint"],
+  "x" | "y" | "width" | "height" | "mirrorX" | "mirrorY"
+> & { rotation?: number };
+
 async function buildFoundryFeaturesAtAnchor(
   selectedData: FoundryVTTData,
   anchorItem: FoundryAnchorMapItem,
-  anchorLayer: FoundryVisualLayer | undefined,
+  sourceFrame: FoundryAlignmentFrame | undefined,
   targetDpi: number,
   options: FoundryLogicalMapImportOptions,
 ): Promise<FoundryBuiltFeatures> {
   const floor = readFoundryMapIdentity(anchorItem.metadata?.[FOUNDRY_MAP_IDENTITY_KEY])?.floor;
-  const frame = floor ?? anchorLayer?.footprint;
+  const frame: FoundryAlignmentFrame | undefined = floor ?? sourceFrame;
   if (!frame) throw new Error("The Foundry map does not have a usable alignment frame.");
   const imageWidth = Number(anchorItem.image?.width);
   const imageHeight = Number(anchorItem.image?.height);
@@ -4400,13 +4478,21 @@ async function buildFoundryFeaturesAtAnchor(
   const sourceHeight = frame.height;
   const sourceGridSize = processedData.resolution.pixels_per_grid;
   const importScale = {
-    x: (renderedWidth / sourceWidth) * (sourceGridSize / targetDpi),
-    y: (renderedHeight / sourceHeight) * (sourceGridSize / targetDpi),
+    x: (renderedWidth / sourceWidth) * (sourceGridSize / targetDpi) * (frame.mirrorX ? -1 : 1),
+    y: (renderedHeight / sourceHeight) * (sourceGridSize / targetDpi) * (frame.mirrorY ? -1 : 1),
   };
   const includeWalls = options.includeWalls ?? true;
   const includeDrawings = options.includeDrawings ?? true;
   const includeLights = options.lightOptions?.includeLights ?? true;
-  const position = anchorItem.position;
+  const mirroredOffset = rotatePointAroundOrigin(
+    { x: frame.mirrorX ? renderedWidth : 0, y: frame.mirrorY ? renderedHeight : 0 },
+    { x: 0, y: 0 },
+    anchorItem.rotation,
+  );
+  const position = {
+    x: anchorItem.position.x + mirroredOffset.x,
+    y: anchorItem.position.y + mirroredOffset.y,
+  };
   const wallItems = includeWalls
     ? await createWallItems(processedData, position, importScale, targetDpi)
     : [];
@@ -4469,68 +4555,12 @@ export async function addItemsFromData(
       if (items.length > 0) {
         const selectedItem = items[0];
         position = selectedItem.position;
-        if ("scale" in selectedItem) {
-          scale = selectedItem.scale;
-        }
-
-        // Keep walls aligned to the selected map even when the map has been resized.
-        const sourceMapWidth = processedData.resolution?.map_size?.x;
-        const sourceMapHeight = processedData.resolution?.map_size?.y;
-        const sourcePixelsPerGrid = processedData.resolution?.pixels_per_grid;
-        const selectedWithImage = selectedItem as {
-          image?: {
-            width?: unknown;
-            height?: unknown;
-          };
-          grid?: {
-            dpi?: unknown;
-          };
-          width?: unknown;
-          height?: unknown;
-        };
-        const selectedWidth =
-          typeof selectedWithImage.image?.width === "number"
-            ? selectedWithImage.image.width
-            : typeof selectedWithImage.width === "number"
-              ? selectedWithImage.width
-              : undefined;
-        const selectedHeight =
-          typeof selectedWithImage.image?.height === "number"
-            ? selectedWithImage.image.height
-            : typeof selectedWithImage.height === "number"
-              ? selectedWithImage.height
-              : undefined;
-        const selectedImageDpi =
-          typeof selectedWithImage.grid?.dpi === "number" ? selectedWithImage.grid.dpi : dpi;
-
-        if (
-          typeof sourceMapWidth === "number" &&
-          sourceMapWidth > 0 &&
-          typeof sourceMapHeight === "number" &&
-          sourceMapHeight > 0 &&
-          typeof sourcePixelsPerGrid === "number" &&
-          sourcePixelsPerGrid > 0 &&
-          typeof selectedWidth === "number" &&
-          selectedWidth > 0 &&
-          typeof selectedHeight === "number" &&
-          selectedHeight > 0 &&
-          typeof selectedImageDpi === "number" &&
-          selectedImageDpi > 0
-        ) {
-          const renderedWidth = ((selectedWidth * dpi) / selectedImageDpi) * scale.x;
-          const renderedHeight = ((selectedHeight * dpi) / selectedImageDpi) * scale.y;
-          const sourceSceneWidth = sourceMapWidth * dpi;
-          const sourceSceneHeight = sourceMapHeight * dpi;
-          const scaleFromWidth = renderedWidth / sourceSceneWidth;
-          const scaleFromHeight = renderedHeight / sourceSceneHeight;
-
-          if (Number.isFinite(scaleFromWidth) && scaleFromWidth > 0) {
-            scale.x = scaleFromWidth;
-          }
-          if (Number.isFinite(scaleFromHeight) && scaleFromHeight > 0) {
-            scale.y = scaleFromHeight;
-          }
-        }
+        scale = getExistingMapFeatureScale(
+          processedData,
+          selectedItem,
+          dpi,
+          selectedItem.scale ?? scale,
+        );
       }
     }
   }

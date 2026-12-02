@@ -84,8 +84,15 @@ export interface GroupedLayoutEntry {
   groupKey?: string;
   width: number;
   height: number;
+  rotation?: number;
   /** Position inside the source scene, already in target pixels. */
   placement?: Vector2;
+}
+
+/** Use declared image dimensions when present, preserving texture mirroring. */
+export function getImagePlacementScale(scale = 1, targetSize?: number): number {
+  const textureScale = Number.isFinite(scale) ? scale : 1;
+  return targetSize && targetSize > 0 ? (textureScale < 0 ? -1 : 1) : textureScale;
 }
 
 /**
@@ -115,33 +122,37 @@ export function layoutMapGroups(
     blocks.push({ members: [index], origin: { x: 0, y: 0 }, width: 0, height: 0 });
   });
 
+  const defaultPlacement = { x: 0, y: 0 };
   for (const block of blocks) {
-    const reference = entries[block.members[0]];
-    if (!reference.placement) {
-      block.width = reference.width;
-      block.height = reference.height;
-      continue;
-    }
+    const reference = entries[block.members[0]].placement ?? defaultPlacement;
 
     let minX = Infinity;
     let minY = Infinity;
     let maxX = -Infinity;
     let maxY = -Infinity;
     for (const index of block.members) {
-      const { placement, width, height } = entries[index];
-      if (!placement) continue;
-      minX = Math.min(minX, placement.x);
-      minY = Math.min(minY, placement.y);
-      maxX = Math.max(maxX, placement.x + width);
-      maxY = Math.max(maxY, placement.y + height);
+      const { placement = defaultPlacement, width, height, rotation = 0 } = entries[index];
+      const radians = (rotation * Math.PI) / 180;
+      // Exact quarter-turn extents avoid rounding up an extra grid cell.
+      const quarterTurn = rotation % 90 === 0;
+      const cos = quarterTurn ? Number(rotation % 180 === 0) : Math.abs(Math.cos(radians));
+      const sin = quarterTurn ? 1 - cos : Math.abs(Math.sin(radians));
+      const rotatedWidth = cos * width + sin * height;
+      const rotatedHeight = sin * width + cos * height;
+      const left = placement.x + (width - rotatedWidth) / 2;
+      const top = placement.y + (height - rotatedHeight) / 2;
+      minX = Math.min(minX, left);
+      minY = Math.min(minY, top);
+      maxX = Math.max(maxX, left + rotatedWidth);
+      maxY = Math.max(maxY, top + rotatedHeight);
     }
 
     // Keep the first map (the scene background when there is one) on the
     // grid lattice so its painted grid lines stay aligned after the move.
     const origin = snapToGrid
       ? {
-          x: reference.placement.x - snapUpToGrid(reference.placement.x - minX, safeGridSize),
-          y: reference.placement.y - snapUpToGrid(reference.placement.y - minY, safeGridSize),
+          x: reference.x - snapUpToGrid(reference.x - minX, safeGridSize),
+          y: reference.y - snapUpToGrid(reference.y - minY, safeGridSize),
         }
       : { x: minX, y: minY };
     block.origin = origin;
@@ -162,13 +173,11 @@ export function layoutMapGroups(
   blocks.forEach((block, blockIndex) => {
     const blockPosition = blockPositions[blockIndex];
     for (const index of block.members) {
-      const placement = entries[index].placement;
-      positions[index] = placement
-        ? {
-            x: blockPosition.x + placement.x - block.origin.x,
-            y: blockPosition.y + placement.y - block.origin.y,
-          }
-        : { x: blockPosition.x, y: blockPosition.y };
+      const placement = entries[index].placement ?? defaultPlacement;
+      positions[index] = {
+        x: blockPosition.x + placement.x - block.origin.x,
+        y: blockPosition.y + placement.y - block.origin.y,
+      };
     }
   });
   return positions;
