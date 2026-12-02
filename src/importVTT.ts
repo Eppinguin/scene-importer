@@ -2642,11 +2642,6 @@ async function prepareMapSources(
       sourceMeta?: PreparedMapImportSource;
       metadataMatched: boolean;
     }> = [];
-    const unmatchedSelectionDebug: Array<{
-      selectedName: string;
-      selectedDescription: string;
-      normalizedSelectedName: string;
-    }> = [];
     const emittedSelectionKeys = new Set<string>();
     for (const selectedImage of candidates) {
       const matchedByAssetKey = selectedImage.description
@@ -2675,11 +2670,6 @@ async function prepareMapSources(
         selectedWithMetadata.push({
           selectedImage,
           metadataMatched: false,
-        });
-        unmatchedSelectionDebug.push({
-          selectedName: selectedImage.name,
-          selectedDescription: selectedImage.description ?? "",
-          normalizedSelectedName,
         });
         continue;
       }
@@ -2775,20 +2765,6 @@ async function prepareMapSources(
     reviewEntries,
     getMatchedPreparedIndexes(selectedWithMetadata),
   );
-
-  console.info("[Scene Importer][Map Match] final", {
-    preparedCount: prepared.length,
-    selectedCount: selectedCandidates.length,
-    matchedCount: selectedWithMetadata.filter((entry) => entry.metadataMatched).length,
-    matchedSample: selectedWithMetadata.slice(0, 10).map((entry) => ({
-      selectedName: entry.selectedImage.name,
-      metadataMatched: entry.metadataMatched,
-      sourceDisplayName: entry.sourceMeta?.displayName ?? "",
-      sourceUploadName: entry.sourceMeta?.uploadName ?? "",
-      hasWallData: !!entry.sourceMeta?.wallData,
-      drawingCount: entry.sourceMeta?.wallData?.drawings?.length ?? 0,
-    })),
-  });
 
   const scale = clampPositiveNumber(options.scale, 1);
   const spacing = Math.max(0, Math.round(options.spacing ?? targetDpi));

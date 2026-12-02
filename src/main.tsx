@@ -18,17 +18,6 @@ createRoot(document.getElementById("root")!).render(
     </PluginGate>
   </StrictMode>,
 );
-// const appElement = document.querySelector("#app");
-// if (appElement) {
-//     appElement.innerHTML = `
-//     <div>
-//       <h1>Initiative Tracker</h1>
-//     </div>
-//   `;
-// } else {
-//     console.error("App element not found");
-// }
-
 OBR.onReady(() => {
   const isContextMenuMode = new URLSearchParams(window.location.search).get("context") === "true";
   if (!isContextMenuMode) {
