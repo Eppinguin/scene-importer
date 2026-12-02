@@ -253,29 +253,6 @@ function extractUserKey(internalKey: Uint8Array): {
   };
 }
 
-/**
- * Parse all key/value pairs from a LevelDB SSTable (.ldb) file.
- *
- * @param data The raw ArrayBuffer contents of the .ldb file.
- * @param keyPrefix Optional prefix filter — only return entries whose key starts with this string.
- * @returns Array of { key, value } string pairs.
- */
-export function parseSSTTable(
-  data: ArrayBuffer,
-  keyPrefix?: string,
-): Array<{ key: string; value: string; sequence: number }> {
-  const entries = parseSSTTableEntries(data, keyPrefix);
-
-  const results: Array<{ key: string; value: string; sequence: number }> = [];
-  for (const entry of entries) {
-    if (!entry.deleted && entry.value !== null) {
-      results.push({ key: entry.key, value: entry.value, sequence: entry.sequence });
-    }
-  }
-
-  return results;
-}
-
 function parseSSTTableEntries(
   data: ArrayBuffer,
   keyPrefix?: string,

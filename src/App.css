@@ -554,21 +554,6 @@ body {
   margin-top: 0.15rem;
 }
 
-.import-options-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.import-option-toggle {
-  margin: 0;
-  min-height: 1.38rem;
-}
-
-.import-option-toggle .MuiFormControlLabel-label {
-  font-size: 0.86rem;
-  line-height: 1.2;
-}
-
 .help-text {
   margin: 0;
   font-size: 0.78rem;
