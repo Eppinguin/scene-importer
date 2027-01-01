@@ -9,6 +9,7 @@ import {
   Command,
 } from "@owlbear-rodeo/sdk";
 import type { VTTDrawing, VTTMapData } from "./vttTypes";
+import { normalizeHexColor } from "./vttColors";
 
 const DYNAMIC_FOG_LIGHT_KEY = "rodeo.owlbear.dynamic-fog/light";
 const CHROMODYNAMIC_LIGHT_KEY = "com.desain.chromodynamic/light";
@@ -35,6 +36,13 @@ function resolveLightType(
   return "SECONDARY";
 }
 
+/**
+ * A colour as `#rrggbb`.
+ *
+ * The format writes eight digits as `aarrggbb` - the alpha FIRST - so the
+ * colour is the LAST six of them: "ffffbe50" is an opaque warm gold
+ * (#FFBE50), not a pale yellow. Six digits are taken as they are.
+ */
 function normalizeHexColor(color: string | undefined): string {
   const value = (color ?? "").trim();
   const match = value.match(/^#?([A-Fa-f0-9]{3}|[A-Fa-f0-9]{6}|[A-Fa-f0-9]{8})$/);
@@ -49,7 +57,7 @@ function normalizeHexColor(color: string | undefined): string {
       .map((channel) => channel + channel)
       .join("");
   } else if (hex.length === 8) {
-    hex = hex.slice(0, 6);
+    hex = hex.slice(2);
   }
 
   return `#${hex.toUpperCase()}`;
